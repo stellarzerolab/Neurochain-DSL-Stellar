@@ -1109,6 +1109,53 @@ fn api_analyze_requires_api_key_when_configured() {
 }
 
 #[test]
+fn api_stellar_intent_plan_blocks_negative_payment_amount() {
+    let model_path = intent_stellar_model_path();
+    if !model_path.exists() {
+        eprintln!("skipping test; missing model: {}", model_path.display());
+        return;
+    }
+
+    let port = find_free_port();
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let _server = spawn_server(port, &[("NC_ALLOWLIST_ENFORCE", "0")]);
+    wait_for_listen(addr, Duration::from_secs(3));
+    let recipient = "GBSBBQGSMZEZJLPCQZFIDSEUSUEZVKP3KHS3JKV27BSWWTUL35VEL72P";
+
+    for (amount, blocked) in [("-5", true), ("5", false)] {
+        let body = json!({
+            "model": "intent_stellar",
+            "prompt": format!("Transfer {amount} XLM to {recipient}"),
+            "threshold": 0.55
+        });
+        let (status, body) = http_post_json(addr, "/api/stellar/intent-plan", &body.to_string());
+        assert_eq!(status, 200);
+        let response: Value = serde_json::from_str(&body).expect("intent plan response");
+        let actions = response["plan"]["actions"]
+            .as_array()
+            .expect("plan actions");
+        assert_eq!(actions.len(), 1);
+        let action = &actions[0];
+        assert_eq!(response["blocked"], blocked);
+        if blocked {
+            assert_stellar_intent_plan_decision(&response, "blocked", Some("intent_safety"));
+            assert_eq!(response["exit_code"], 5);
+            assert_eq!(action["kind"], "unknown");
+            assert_eq!(
+                action["reason"],
+                "slot_type_error: TransferXLM amount cannot be negative"
+            );
+        } else {
+            assert_stellar_intent_plan_decision(&response, "approved", None);
+            assert_eq!(action["kind"], "stellar_payment");
+            assert_eq!(action["asset_code"], "XLM");
+            assert_eq!(action["amount"], amount);
+            assert_eq!(action["to"], recipient);
+        }
+    }
+}
+
+#[test]
 fn api_stellar_intent_plan_smoke_and_blocks() {
     let port = find_free_port();
     let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();

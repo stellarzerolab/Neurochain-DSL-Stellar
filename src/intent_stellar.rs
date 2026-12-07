@@ -745,7 +745,24 @@ fn require_amount(
     intent: IntentStellarLabel,
     slot_name: &str,
 ) -> Result<String, String> {
-    extract_first_amount(prompt).ok_or_else(|| slot_missing(intent, slot_name))
+    let amount = amount_re()
+        .find(prompt)
+        .ok_or_else(|| slot_missing(intent, slot_name))?;
+    if matches!(
+        intent,
+        IntentStellarLabel::TransferXLM | IntentStellarLabel::TransferAsset
+    ) {
+        let prefix = &prompt[..amount.start()];
+        // The numeric match omits the sign and may start after a leading decimal point.
+        let sign_prefix = prefix.strip_suffix('.').unwrap_or(prefix).trim_end();
+        if sign_prefix.ends_with(['-', '−']) {
+            return Err(format!(
+                "slot_type_error: {} {slot_name} cannot be negative",
+                intent.as_str()
+            ));
+        }
+    }
+    Ok(amount.as_str().to_string())
 }
 
 fn require_asset_pair(
@@ -971,6 +988,46 @@ mod tests {
                 .warnings
                 .iter()
                 .any(|w| w.starts_with("intent_error: slot_missing")));
+        }
+    }
+
+    #[test]
+    fn negative_payment_amounts_are_blocking_slot_errors() {
+        let recipient = "GBSBBQGSMZEZJLPCQZFIDSEUSUEZVKP3KHS3JKV27BSWWTUL35VEL72P";
+        let issuer = "GCAL4PIFKWOIFO6YT4T7TSSES7SJCWV7HN7XAUTNFFSGQK74RFUSAJBX";
+
+        for (label, asset) in [
+            (IntentStellarLabel::TransferXLM, "XLM".to_string()),
+            (
+                IntentStellarLabel::TransferAsset,
+                format!("TESTUSD:{issuer}"),
+            ),
+        ] {
+            for amount in ["-5", "−0.25", "- .5", "− 5"] {
+                let plan = build_action_plan(
+                    &format!("Transfer {amount} {asset} to {recipient}"),
+                    &decision(label),
+                );
+                let reason = format!(
+                    "slot_type_error: {} amount cannot be negative",
+                    label.as_str()
+                );
+                assert!(matches!(
+                    plan.actions.as_slice(),
+                    [Action::Unknown { reason: actual }] if actual == &reason
+                ));
+                assert!(has_intent_blocking_issue(&plan));
+            }
+
+            let plan = build_action_plan(
+                &format!("Transfer 5.25 {asset} to {recipient}"),
+                &decision(label),
+            );
+            assert!(matches!(
+                plan.actions.as_slice(),
+                [Action::StellarPayment { amount, to, .. }] if amount == "5.25" && to == recipient
+            ));
+            assert!(!has_intent_blocking_issue(&plan));
         }
     }
 

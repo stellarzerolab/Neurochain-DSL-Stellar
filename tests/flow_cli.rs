@@ -161,6 +161,40 @@ fn intent_mode_slot_missing_blocks_flow_and_returns_exit_5() {
 }
 
 #[test]
+fn intent_mode_negative_payment_amount_blocks_flow_before_preview() {
+    let model_path = intent_model_path();
+    if !model_path.exists() {
+        eprintln!("skipping test; missing model: {}", model_path.display());
+        return;
+    }
+
+    let output = Command::new(env!("CARGO_BIN_EXE_neurochain-stellar"))
+        .args([
+            "--intent-text",
+            "Transfer -5 XLM to GBSBBQGSMZEZJLPCQZFIDSEUSUEZVKP3KHS3JKV27BSWWTUL35VEL72P",
+            "--intent-model",
+        ])
+        .arg(&model_path)
+        .args(["--intent-threshold", "0.55", "--flow"])
+        .env_remove("NC_STELLAR_SOURCE")
+        .env_remove("NC_SOROBAN_SOURCE")
+        .env("NC_ALLOWLIST_ENFORCE", "0")
+        .env("NC_CONTRACT_POLICY_ENFORCE", "0")
+        .env("NC_STELLAR_HORIZON_URL", "http://127.0.0.1:1")
+        .output()
+        .expect("run intent flow with a negative payment amount");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(5), "{stdout}\n{stderr}");
+    assert!(stdout.contains("\"kind\": \"unknown\""));
+    assert!(stdout.contains("slot_type_error: TransferXLM amount cannot be negative"));
+    assert!(!stdout.contains("\"kind\": \"stellar_payment\""));
+    assert!(stderr.contains("Intent safety guard blocked flow"));
+    assert!(!stderr.contains("=== Preview ==="));
+}
+
+#[test]
 fn intent_mode_allowlist_enforced_blocks_with_exit_3() {
     let model_path = intent_model_path();
     if !model_path.exists() {

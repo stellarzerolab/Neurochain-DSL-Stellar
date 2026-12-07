@@ -300,6 +300,7 @@ Validation always runs. Enforce mode controls whether a violation becomes a hard
     loaded
 - In intent mode (`--intent-text` or `set stellar intent from AI`):
   - `Unknown`, `intent_error`, and `intent_warning` block flow safely and return exit code `5`
+  - Negative payment amounts, such as `-5 XLM` or `−5 XLM`, produce an `Unknown` plan with a `slot_type_error`. Policy evaluation blocks the plan with exit code `5`.
 
 Typed template v2, policy-backed:
 

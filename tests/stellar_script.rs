@@ -215,6 +215,7 @@ set stellar intent from AI: "Transfer 5 XLM to GBSBBQGSMZEZJLPCQZFIDSEUSUEZVKP3K
     assert!(combined.contains("- flow_mode: off"));
     assert!(combined.contains("\"kind\": \"stellar_payment\""));
     assert!(combined.contains("\"asset_code\": \"XLM\""));
+    assert!(combined.contains("\"amount\": \"5\""));
     assert!(combined.contains("intent_model: path=models/intent_stellar/model.onnx"));
 
     let _ = fs::remove_file(tmp);
@@ -1291,6 +1292,42 @@ set stellar intent from AI: "Tell me a joke about stars"
     assert!(combined.contains("\"kind\": \"unknown\""));
 
     let _ = fs::remove_file(tmp);
+}
+
+#[test]
+fn nc_script_plan_only_rejects_negative_payment_amount() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let model_path = root.join("models/intent_stellar/model.onnx");
+    if !model_path.exists() {
+        eprintln!("skipping test; missing model: {}", model_path.display());
+        return;
+    }
+
+    let tmp = tempfile::tempdir().expect("create script directory");
+    let script_path = tmp.path().join("negative-payment.nc");
+    fs::write(
+        &script_path,
+        concat!(
+            "AI: \"models/intent_stellar/model.onnx\"\n",
+            "set stellar intent from AI: \"Transfer -5 XLM to ",
+            "GBSBBQGSMZEZJLPCQZFIDSEUSUEZVKP3KHS3JKV27BSWWTUL35VEL72P\"\n",
+        ),
+    )
+    .expect("write script");
+    let output = Command::new(env!("CARGO_BIN_EXE_neurochain-stellar"))
+        .current_dir(root)
+        .arg(&script_path)
+        .args(["--no-flow", "--intent-threshold", "0.55"])
+        .output()
+        .expect("run plan-only .nc script");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stdout}\n{stderr}");
+    assert!(stdout.contains("\"kind\": \"unknown\""));
+    assert!(stdout.contains("slot_type_error: TransferXLM amount cannot be negative"));
+    assert!(!stdout.contains("\"kind\": \"stellar_payment\""));
+    assert!(!stderr.contains("=== Preview ==="));
 }
 
 #[test]

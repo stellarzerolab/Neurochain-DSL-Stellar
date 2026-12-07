@@ -1796,6 +1796,91 @@ fn mcp_v0_stdio_inspects_real_zk_artifact_without_submit() {
 }
 
 #[test]
+fn mcp_v0_stdio_blocks_negative_payment_amount_on_evaluate() {
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/intent_stellar/model.onnx");
+    if !model.exists() {
+        eprintln!("skipping test; missing model: {}", model.display());
+        return;
+    }
+    let recipient = "GBSBBQGSMZEZJLPCQZFIDSEUSUEZVKP3KHS3JKV27BSWWTUL35VEL72P";
+    let plan_request = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": "plan",
+        "method": "tools/call",
+        "params": {
+            "name": "plan_stellar_action",
+            "arguments": {
+                "intent_text": format!("Transfer -5 XLM to {recipient}"),
+                "network": "testnet",
+                "plan_mode": "preview_only"
+            }
+        }
+    });
+    let output = run_mcp_stdio_session_with_env(
+        &[
+            MCP_INIT_REQUEST,
+            MCP_INITIALIZED_NOTIFICATION,
+            &plan_request.to_string(),
+        ],
+        &[
+            (
+                "NC_INTENT_STELLAR_MODEL",
+                model.to_string_lossy().into_owned(),
+            ),
+            ("NC_INTENT_STELLAR_THRESHOLD", "0.55".to_string()),
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let responses = parse_mcp_stdio_responses(&output);
+    let plan = &responses[1]["result"]["structuredContent"];
+    assert_eq!(plan["decision"], "not_evaluated");
+    let actions = plan["action_plan"]["actions"]
+        .as_array()
+        .expect("plan actions");
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0]["kind"], "unknown");
+    assert_eq!(
+        actions[0]["reason"],
+        "slot_type_error: TransferXLM amount cannot be negative"
+    );
+
+    let evaluate_request = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": "evaluate",
+        "method": "tools/call",
+        "params": {
+            "name": "evaluate_guardrails",
+            "arguments": {
+                "action_plan": plan["action_plan"],
+                "action_plan_hash": plan["action_plan_hash"],
+                "policy_ref": "configured",
+                "evaluation_mode": "deterministic"
+            }
+        }
+    });
+    let response = run_ready_mcp_stdio(&evaluate_request.to_string());
+    let evaluated = &response["result"]["structuredContent"];
+    assert_eq!(evaluated["action_plan_hash"], plan["action_plan_hash"]);
+    assert_eq!(evaluated["decision"], "blocked");
+    assert_eq!(evaluated["exit_code"], 5);
+    assert_eq!(evaluated["reason_code"], "intent_safety");
+    for state in [plan, evaluated] {
+        for field in [
+            "underlying_action_submit_allowed",
+            "attestation_submitted",
+            "verification_transaction_submitted",
+            "nullifier_consumed",
+        ] {
+            assert_eq!(state[field], false, "{field}");
+        }
+    }
+}
+
+#[test]
 fn mcp_v0_stdio_verifies_zk_on_stellar_read_only_without_submit() {
     let (_tmp_dir, fake_cli, log_path) = create_fake_zk_stellar_cli();
     let action_plan = read_json(Path::new(

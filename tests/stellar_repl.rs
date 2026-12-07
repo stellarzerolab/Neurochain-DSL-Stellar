@@ -1196,6 +1196,30 @@ fn stellar_repl_intent_safety_block_reports_step_code_5() {
 }
 
 #[test]
+fn stellar_repl_plan_only_rejects_negative_payment_amount() {
+    let model_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("models/intent_stellar/model.onnx");
+    if !model_path.exists() {
+        eprintln!("skipping test; missing model: {}", model_path.display());
+        return;
+    }
+    let recipient = "GBSBBQGSMZEZJLPCQZFIDSEUSUEZVKP3KHS3JKV27BSWWTUL35VEL72P";
+    let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("neurochain-stellar"));
+    cmd.args(["--repl", "--no-flow", "--intent-model"])
+        .arg(&model_path)
+        .args(["--intent-threshold", "0.55"])
+        .write_stdin(format!("Transfer -5 XLM to {recipient}\n\nexit\n\n"))
+        .assert()
+        .success()
+        .stdout(contains("\"kind\": \"unknown\""))
+        .stdout(contains(
+            "slot_type_error: TransferXLM amount cannot be negative",
+        ))
+        .stdout(contains("\"kind\": \"stellar_payment\"").not())
+        .stderr(contains("=== Preview ===").not());
+}
+
+#[test]
 fn stellar_repl_debug_emits_intent_trace_lines() {
     let model_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("models")
