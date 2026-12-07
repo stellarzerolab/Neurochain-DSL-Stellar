@@ -1776,15 +1776,15 @@ fn mcp_v0_stdio_inspects_real_zk_artifact_without_submit() {
     assert_eq!(result["stellar_verification"], "required_on_stellar");
     assert_eq!(
         result["evaluator_image_id"],
-        "d12dc4e578c8000108c739bc4a071a451791ac4011c2688033ee13f5d60b3473"
+        "1c3b5ba42c66008b54debeab6dd46fd3d84d90f91f0a6ba9a34ea3782847abe1"
     );
     assert_eq!(
         result["journal_digest"],
-        "55d9f3e4223db1687f060a00f0caa64c081f441347e0f00c2d285e539b5ee13c"
+        "bcfd77e7027b4eff556973105314ddd3619f6d8090975e874aca44f7e636deb7"
     );
     assert_eq!(
         result["proof_artifact_ref"],
-        "inline:55d9f3e4223db1687f060a00f0caa64c081f441347e0f00c2d285e539b5ee13c"
+        "inline:bcfd77e7027b4eff556973105314ddd3619f6d8090975e874aca44f7e636deb7"
     );
     assert_eq!(result["underlying_action_submit_allowed"], false);
     assert_eq!(result["attestation_submitted"], false);
@@ -2111,7 +2111,7 @@ fn create_fake_zk_stellar_cli() -> (TempDir, PathBuf, PathBuf) {
     #[cfg(not(windows))]
     let cli_path = dir.path().join("stellar-zk");
 
-    let accepted = r#"{"action_plan_hash":"a008efa4f3ecbdf88b9bcc3ed4c7672994136f16074e8fddd6bb8192ea7970cd","policy_commitment":"f208fb657dcf4a6b4f339e6402da536dd1f86a3e353282426d622c1bb5e21150","policy_version":7,"decision_status":0,"exit_code":0,"reason_code":0,"requires_approval":false,"audit_nullifier":"c62e6a97e27f67c0370a45b52ff84f27796b9d7f55df02ad35aff2e90b7328da","next_step":"EligibleForSeparateApprovalFlow"}"#;
+    let accepted = r#"{"action_plan_hash":"a008efa4f3ecbdf88b9bcc3ed4c7672994136f16074e8fddd6bb8192ea7970cd","policy_commitment":"f208fb657dcf4a6b4f339e6402da536dd1f86a3e353282426d622c1bb5e21150","policy_version":7,"decision_status":0,"exit_code":0,"reason_code":0,"requires_approval":false,"audit_nullifier":"91c7c39560d86a4885bffb1c285e237d237fd0b955d847c01ba050aff76a18c3","next_step":"EligibleForSeparateApprovalFlow"}"#;
     #[cfg(windows)]
     let script = format!(
         "@echo off\r\necho %*>>\"{}\"\r\necho {}\r\nexit /b 0\r\n",

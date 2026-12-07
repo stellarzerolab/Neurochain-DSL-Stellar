@@ -28,7 +28,7 @@ impl Drop for Scratch {
 }
 
 #[test]
-#[ignore = "requires the installed RISC Zero 3.0.5 local prover"]
+#[ignore = "requires the installed RISC Zero 3.1.0 local prover"]
 fn succinct_receipt_checkpoint() {
     let scratch = Scratch::new();
     let elf_path = scratch.0.join("guest.elf");
@@ -54,7 +54,7 @@ fn succinct_receipt_checkpoint() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "risc0-r0vm 3.0.5"
+        "risc0-r0vm 3.1.0"
     );
 
     let start = std::time::Instant::now();

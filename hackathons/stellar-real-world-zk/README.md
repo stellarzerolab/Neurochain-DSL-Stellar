@@ -194,7 +194,7 @@ Implemented:
 - public journal shape
 - dependency-free deterministic guardrail evaluator
 - dependency-free guest input/output adapter with a required SHA-256 provider
-- real RISC Zero 3.0.5 guest using the existing deterministic evaluator
+- real RISC Zero 3.1.0 guest using the existing deterministic evaluator
 - SHA-256 commitments computed inside the RISC Zero guest
 - genuine Groth16 receipt generation with development mode disabled
 - Stellar verifier-compatible `seal`, image ID and journal digest artifact
@@ -203,9 +203,9 @@ Implemented:
   the Soroban SDK test environment
 - selector-based dispatch through the pinned real verifier router to the
   Groth16 verifier contract in the Soroban SDK test environment
-- Protocol 26 localnet deployment and invocation through the full application
+- historical Protocol 26 localnet deployment and invocation through the full application
   -> router -> Groth16 verifier chain with a genuine public proof
-- approved Stellar testnet deployment of the same three-contract chain, with
+- historical approved Stellar testnet deployment of the legacy chain, with
   all three bundled policy scenarios verified through read-only simulations
 - owner-authorized policy commitment/version registry with owner-only mutation
 - permissionless read-only proof verification without nullifier consumption
@@ -239,8 +239,8 @@ Not implemented yet:
 - long-lived state-maintenance/restore policy beyond the network maximum TTL
 - production security audit and underlying ActionPlan submit integration
 
-Dependency audit is not clean. The 2026-11-03 offline `--no-fetch` scan of the
-pinned RISC Zero 3.0.5 lockfile reports `RUSTSEC-2023-0071` (`rsa`),
+The cached strict dependency audit for the 3.1.0 host lockfile reports
+`RUSTSEC-2023-0071` (`rsa`),
 `RUSTSEC-2026-0220` (`ruint`) and `RUSTSEC-2025-0055` (`tracing-subscriber`),
 plus unmaintained-crate warnings for `bincode`, `derivative` and `paste`.
 These are not ignored findings and do not by themselves establish an
@@ -252,13 +252,14 @@ and `RUSTSEC-2024-0436` (`paste`). The advisory cache is dated 2026-08-27;
 it was not refreshed and is not a current production-security assessment.
 See the [product evidence map](../../docs/product_readiness.md) for the audit
 scope and the separate local, cryptographic, historical-testnet and live
-verification boundaries. No dependency or lockfile was changed for this review.
+verification boundaries.
 
 The current `risc0/host` runner proves and verifies a real receipt locally,
 serializes it, then passes it through the existing host and dependency-free
 contract boundaries. The Soroban SDK application contract separately verifies
-the exported proof with the pinned Nethermind Groth16 verifier contract in the
-Soroban SDK test environment. A valid receipt only makes an approved action
+the exported proof with Nethermind's Groth16 verifier built with the
+[RISC Zero 3.1.0 parameters](soroban/vendor/stellar-risc0-verifier/README.md)
+in the Soroban SDK test environment. A valid receipt only makes an approved action
 eligible for a later, separate approval flow.
 
 The runner accepts `-Scenario approved` (default),
@@ -280,14 +281,12 @@ write; its owner-only method atomically consumes the audit nullifier.
 `fixtures/groth16_approved.json`,
 `fixtures/groth16_requires_approval.json` and
 `fixtures/groth16_blocked_exit_3.json` contain the corresponding public proof
-material as reproducible regression fixtures. Unit tests cover Nethermind's
-testing-only mock verifier, direct genuine cryptographic verification through
-the pinned Groth16 verifier contract, and selector-based dispatch through the
-pinned real verifier router. The localnet runner deploys the same three-contract
-chain, accepts each genuine scenario as its attested decision, verifies that
-read-only calls leave the nullifier unused, persists it through the owner call,
-rejects replay as contract error `3` and rejects a mutated proof as contract
-error `2`.
+material as reproducible regression fixtures for selector `e71e6620`.
+Tests cover Nethermind's mock verifier, direct cryptographic verification, and
+selector-based dispatch through the pinned router. The current offline route
+rejects the legacy selector, an altered journal, a mismatched evaluator image,
+and replay within one image. The Protocol 26 localnet runner reproduces the
+historical stack using its archived receipts and WASM hashes.
 
 For a caller-selected typed ActionPlan and private policy, use the private-file
 mode instead of editing host source:
@@ -307,7 +306,8 @@ public synthetic witness. Real commitment salts, policy rules and audit nonces
 must stay outside the repository. Matching `private_input*.json` files are
 ignored except for the explicit example. The generated output contains only
 the public seal, image ID, journal and digest and can be inspected with
-`zk.verify`, then forwarded with `zk.stellar.verify last`.
+`zk.verify`. Network verification requires a separately configured deployment
+with matching verifier parameters and evaluator image.
 
 ## Local checks
 
@@ -318,9 +318,13 @@ package.
 
 The preflight script only inspects local commands and Rust targets. It never
 installs tools, changes configuration or accesses a network. RISC Zero may be
-native or in WSL2; the default WSL distribution is `Ubuntu`. Groth16 proving
-also requires the `risc0-groth16` component and a running Docker daemon.
-`-RequireReady` returns exit code `2` when a required component is absent.
+native or in WSL2; the default WSL distribution is `Ubuntu`. The current WSL
+runner checks for `r0vm` 3.1.0. Use `-RiscZeroBinDir` for a separately
+unpacked toolchain. Groth16 proving with the CPU backend uses Docker and the
+upstream `risczero/risc0-groth16-prover:v2026-10-20.1` image. For local
+readiness, preflight checks that the tag resolves to the same image as the
+pinned linux/amd64 digest. The runner validates the actual prover version
+and the output selector.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File hackathons/stellar-real-world-zk/scripts/zk_toolchain_preflight.ps1
@@ -342,8 +346,9 @@ exercises read-only/consume/replay/invalid-proof paths, and removes its temporar
 local identity and container in `finally`. It does not connect to testnet or
 mainnet.
 
-An optional testnet deployment script is available but is never run by the
-quality gates:
+The historical testnet deployment command is recorded below. The script's
+WASM pins refer to the legacy verifier and its preflight rejects the current
+receipt set before network use.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File hackathons/stellar-real-world-zk/scripts/deploy_testnet.ps1 `
@@ -358,7 +363,7 @@ WASM hashes, authorizes all bundled policy commitments, runs read-only checks,
 and writes a secret-free deployment manifest. Do not run it without explicit
 network-submit approval.
 
-The approved deployment is recorded in [`deployments/testnet.json`](deployments/testnet.json).
+The historical deployment is recorded in [`deployments/testnet.json`](deployments/testnet.json).
 Its NeuroChain application contract is
 `CAAHGPTAPNSUC67NIU2M23BB5RSMK6RMYAH7ISATOKYLRHTNC7QJUN5B`; the manifest also
 pins the router, verifier, evaluator image ID, WASM hashes and all three

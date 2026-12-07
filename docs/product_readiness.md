@@ -10,8 +10,8 @@ to execute are different things.
 | Surface | Evidence | What it establishes | What it does not establish |
 | --- | --- | --- | --- |
 | Whole-product offline quickstart | `tests/product_local_quickstart.rs` and versioned quickstart fixtures | Discovery, access-state fixture, typed ActionPlan, policy decision, local ZK binding and an exact capability gate; all 12 authority fields remain false. | New proof generation, cryptographic verification, live payment or service dispatch. |
-| Genuine Groth16 verification offline | `hackathons/stellar-real-world-zk/soroban/tests/groth16_proof.rs` | Existing genuine proofs verify through the pinned verifier, including router paths for approved, requires-approval and blocked/exit-3 decisions, in the Soroban SDK test environment. | Availability or state of any deployed contract now; production signing, execution or submission permission. |
-| Historical ZK testnet record | `hackathons/stellar-real-world-zk/deployments/testnet.json` | The 2026-07-02 record identifies a three-contract testnet deployment, pinned hashes and three recorded read-only verification results. Its public bindings can be checked against the current proof fixtures offline. | A current live check, protection from network resets, a new deployment or a production security audit. |
+| Genuine Groth16 verification offline | `hackathons/stellar-real-world-zk/soroban/tests/groth16_proof.rs` | Regenerated RISC Zero 3.1.0 proofs verify through selector `e71e6620` for approved, requires-approval and blocked/exit-3 decisions in the Soroban SDK test environment. | Availability or state of any deployed contract now; production signing, execution or submission permission. |
+| Historical ZK testnet record | `hackathons/stellar-real-world-zk/deployments/testnet.json` | The 2026-07-02 record identifies a three-contract testnet deployment, pinned hashes and three recorded read-only verification results. Its public bindings are checked against the archived receipts under `deployments/fixtures/2026-07-02/`. | A current live check, protection from network resets, a new deployment or a production security audit. |
 | x402 canonical client E2E | `examples/x402_stellar_conformance/readiness.json` | Canonical offline-reference evidence is checked, while `exact_canonical_client_e2e` remains `approval_blocked`. | An authorized successful live payment/verify/settlement E2E. The three historical `outcome_unknown` attempts are not retried or reinterpreted. |
 | Full manual acceptance with Ville | The sequence below and a dated project-memory acceptance record | What Ville actually tried, understood and observed across the existing product surfaces. | Completion merely because automated tests or an earlier partial UX pass succeeded. |
 
@@ -99,7 +99,7 @@ the typed ActionPlan, the policy commitment and version, the decision,
 the guest image and the audit nullifier. The guest publishes the journal
 without publishing the witness or policy rules.
 
-With the RISC Zero 3.0.5 `r0vm`, guest toolchain and locked Cargo cache already
+With the RISC Zero 3.1.0 `r0vm`, guest toolchain and locked Cargo cache already
 installed, run from the repository root in Linux or WSL:
 
 ```bash
@@ -132,9 +132,16 @@ consumption with exit 4, and the Stellar encoder rejected the STARK receipt.
 
 The candidate relies on the hash and FRI assumptions described by RISC Zero.
 A Groth16 wrapper adds pairing-based security assumptions. The 3.0.5
-measurement is historical compatibility evidence. RISC Zero 3.1.0 fixes
-issues affecting both receipt formats and requires new receipts. The pinned
-Stellar Groth16 verifier still uses the legacy parameters. [Security](security.md) ·
+measurement is historical compatibility evidence. A subsequent offline
+3.1.0 run produced a 223,554-byte STARK receipt with a 164-byte journal.
+The rebuilt evaluator image changed from the July deployment, which also
+changed the nullifier. Soroban SDK verification of the regenerated
+Groth16 receipts uses selector `e71e6620`. Network rollout and replay
+across evaluator images remain separate. The build used for the bundled
+receipts came from an isolated Linux source snapshot. A rebuild from the
+Windows checkout mounted in WSL produced a different image ID with the
+same lockfiles. Verify the exact image ID before using any generated proof
+with a configured verifier. [Security](security.md) ·
 [RISC Zero security release](https://github.com/risc0/risc0/releases/tag/v3.1.0) ·
 [RISC Zero security model](https://dev.risczero.com/api/3.0/security-model).
 

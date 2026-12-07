@@ -6,7 +6,7 @@ license = "Apache-2.0"
 publish = false
 
 [build-dependencies]
-risc0-build = { version = "=3.0.5" }
+risc0-build = { version = "=3.0.7" }
 
 [package.metadata.risc0]
 methods = ["guest"]

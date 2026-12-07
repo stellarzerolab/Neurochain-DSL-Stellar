@@ -81,6 +81,24 @@ if (-not $Execute) {
     throw "Refusing network deployment without the explicit -Execute switch."
 }
 
+$fixtureDefinitions = @(
+    @{ Scenario = "approved"; File = "groth16_approved.json" },
+    @{ Scenario = "requires_approval"; File = "groth16_requires_approval.json" },
+    @{ Scenario = "blocked"; File = "groth16_blocked_exit_3.json" }
+)
+$fixtures = foreach ($definition in $fixtureDefinitions) {
+    $artifact = Get-Content -Raw (Join-Path $ProjectRoot "fixtures\$($definition.File)") |
+        ConvertFrom-Json
+    if ($artifact.seal_hex -notmatch "^$Selector[0-9a-f]{512}$") {
+        throw "Fixture selector mismatch for $($definition.Scenario). The pinned deployment WASM does not support the current fixtures."
+    }
+    [PSCustomObject]@{
+        Scenario = $definition.Scenario
+        Artifact = $artifact
+        Journal = Read-JournalFields -JournalHex $artifact.journal_hex
+    }
+}
+
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $DeploymentManifest) | Out-Null
 
@@ -105,24 +123,6 @@ Invoke-Stellar -Arguments @(
     "--network", $Network, "--send", "yes", "--", "add_verifier",
     "--selector", $Selector, "--verifier", $verifierId
 ) | Out-Null
-
-$fixtureDefinitions = @(
-    @{ Scenario = "approved"; File = "groth16_approved.json" },
-    @{ Scenario = "requires_approval"; File = "groth16_requires_approval.json" },
-    @{ Scenario = "blocked"; File = "groth16_blocked_exit_3.json" }
-)
-$fixtures = foreach ($definition in $fixtureDefinitions) {
-    $artifact = Get-Content -Raw (Join-Path $ProjectRoot "fixtures\$($definition.File)") |
-        ConvertFrom-Json
-    if ($artifact.seal_hex.Substring(0, 8) -ne $Selector) {
-        throw "Fixture selector mismatch for $($definition.Scenario)"
-    }
-    [PSCustomObject]@{
-        Scenario = $definition.Scenario
-        Artifact = $artifact
-        Journal = Read-JournalFields -JournalHex $artifact.journal_hex
-    }
-}
 
 $initial = $fixtures[0]
 $appId = Last-OutputLine (Invoke-Stellar -Arguments @(

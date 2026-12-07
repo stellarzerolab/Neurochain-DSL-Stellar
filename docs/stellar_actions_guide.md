@@ -1508,7 +1508,11 @@ can be loaded with `zk.verify`, followed by `zk.stellar.verify last`.
 
 ### 13.2) Verify The Proof On Soroban Without Changing State
 
-Configure the deployed application contract and a Stellar CLI source alias:
+The bundled receipts use RISC Zero 3.1.0 selector `e71e6620` and a new evaluator
+image. The July 2026 testnet record uses the legacy selector and image. For
+network verification, configure an application contract deployed with the
+matching verifier and evaluator image, and a Stellar CLI source alias.
+The current receipts are verified in the local Soroban SDK tests.
 
 ```text
 network: testnet
@@ -1523,7 +1527,7 @@ The contract ID can instead come from `NC_ZK_GUARDRAIL_CONTRACT`. The REPL
 invokes the contract's `verify` method with `--send no` and the configured
 instruction leeway. Soroban then:
 
-1. routes the genuine RISC Zero seal to the pinned Groth16 verifier
+1. routes the genuine RISC Zero seal to the matching Groth16 verifier
 2. checks the evaluator image ID
 3. checks that the owner authorized the journal's policy commitment/version
 4. returns the typed decision without consuming the audit nullifier.
@@ -1640,8 +1644,8 @@ still has:
 execution decision. This inspection route does not expose the separate exact
 capability gate.
 
-The genuine cryptographic proof path is also exercised by
-`run_soroban_localnet_e2e.ps1`. It deploys the verifier, router and application,
+The historical Protocol 26 proof path can be reproduced by
+`run_soroban_localnet_e2e.ps1` with the archived legacy receipts. It deploys the verifier, router and application,
 first proves that read-only `verify` leaves the nullifier unused, then performs
 the owner-authenticated consume and tests replay plus invalid-proof rejection.
 Pass `-Scenario requires_approval` to verify the approval-threshold scenario;
@@ -1649,11 +1653,10 @@ it returns exit `0` with `NextStep::RequiresApproval`, not execution permission.
 Pass `-Scenario blocked_allowlist` for decision `blocked`, exit `3` and
 `NextStep::Blocked`.
 
-An optional testnet deployment script is available at
-`hackathons/stellar-real-world-zk/scripts/deploy_testnet.ps1`. It is restricted
-to testnet and refuses to run without `-Execute`. A successful authorized run
-writes the secret-free `deployments/testnet.json` manifest. The repository does
-not claim a testnet deployment until that manifest exists.
+The testnet deployment script under
+`hackathons/stellar-real-world-zk/scripts/deploy_testnet.ps1` has the
+historical WASM pins and rejects the current fixtures before network use.
+`deployments/testnet.json` records the July 2026 installation.
 
 Changing the ActionPlan, journal digest or journal bytes makes the API view fail
 closed. `NC_API_KEY` protects this route when configured. The route never signs,

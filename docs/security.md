@@ -96,21 +96,22 @@ to run without an explicit `-Execute` switch and writes only secret-free
 deployment metadata. The pinned Nethermind verifier repository is not audited,
 so an independent security review remains required before production use.
 
-RISC Zero's 3.1.0 security release reports that earlier Groth16 and Succinct
-receipts are affected and must be regenerated for the patched stack. The
-pinned Nethermind source embeds the 3.0.0 Groth16 parameters, whose selector
-is `73c457ba`. The patched 3.1.0 Groth16 parameters use selector
-`e71e6620`. The offline Soroban test confirms that the pinned verifier
-reports the legacy selector and that the legacy-only test router has no
-route for the patched selector. The existing fixtures remain historical
-compatibility evidence. [RISC Zero security release](https://github.com/risc0/risc0/releases/tag/v3.1.0) ·
+The RISC Zero 3.1.0 security release requires regenerated Groth16 and
+Succinct receipts. The Soroban SDK tests use Nethermind's verifier code
+built with the patched 3.1.0 parameters and selector `e71e6620`. The current
+test route rejects the legacy selector `73c457ba`, a mismatched evaluator
+image, a changed journal and a repeated consume. The legacy receipts are
+preserved with the July 2026 testnet record.
+[RISC Zero security release](https://github.com/risc0/risc0/releases/tag/v3.1.0) ·
 [Groth16 advisory](https://github.com/risc0/risc0/security/advisories/GHSA-g6qg-9j8p-7j87) ·
-[Pinned Nethermind parameters](https://github.com/NethermindEth/stellar-risc0-verifier/blob/e8ff6ea202db195352c0141ecc533ff649393fe4/contracts/groth16-verifier/parameters.json).
+[Verifier provenance](../hackathons/stellar-real-world-zk/soroban/vendor/stellar-risc0-verifier/README.md).
 
-Before production use, verify regenerated public receipts against a Stellar
-verifier built with the patched parameters and test a router that rejects the
-legacy selector. The source and test results describe local behavior. The
-deployed Stellar verifier and router need their own verification.
+Before a network rollout, establish the cutover for previously consumed
+actions. The nullifier includes the evaluator image ID, so a new image can
+produce a different nullifier for the same action. The local tests cover
+one configured image and router at a time. A deployment needs evidence
+that the legacy route is disabled and the cutover prevents replay across
+images. Groth16 still relies on BN254 pairings.
 
 The read-only `/api/stellar/zk-attestation/view` endpoint validates only the
 public artifact bindings: canonical ActionPlan hash, journal digest, evaluator

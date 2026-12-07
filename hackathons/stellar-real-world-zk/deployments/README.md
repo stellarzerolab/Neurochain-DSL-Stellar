@@ -3,7 +3,13 @@
 This directory holds public, secret-free deployment evidence for the ZK
 Guardrail demo.
 
-`testnet.json` is created only by an explicitly authorized testnet deployment:
+`testnet.json` records the 2026-07-02 testnet deployment. Its public
+receipts are preserved under `fixtures/2026-07-02/` with selector
+`73c457ba`. The current offline fixtures use selector `e71e6620`.
+
+The following command documents the historical deployment procedure.
+The script's WASM pins must be reviewed and updated before deploying the
+current fixtures. It rejects a fixture/selector mismatch before network use.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File `

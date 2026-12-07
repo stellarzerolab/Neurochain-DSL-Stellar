@@ -1,12 +1,14 @@
 use groth16_verifier::{RiscZeroGroth16Verifier, RiscZeroGroth16VerifierClient};
 use neurochain_zk_guardrail_contract::{DecisionStatus, ExitCode, PublicJournal};
 use neurochain_zk_guardrail_soroban::{
-    NeuroChainZkGuardrail, NeuroChainZkGuardrailClient, NextStep,
+    AttestationError, NeuroChainZkGuardrail, NeuroChainZkGuardrailClient, NextStep,
 };
 use risc0_interface::VerifierError;
 use risc0_router::{RiscZeroVerifierRouter, RiscZeroVerifierRouterClient};
 use serde::Deserialize;
 use soroban_sdk::{testutils::Address as _, Address, Bytes, BytesN, Env};
+
+const CURRENT_SELECTOR: [u8; 4] = [0xe7, 0x1e, 0x66, 0x20];
 
 #[derive(Deserialize)]
 struct Groth16Fixture {
@@ -47,27 +49,84 @@ fn register_guardrail(
 }
 
 #[test]
-fn pinned_verifier_has_no_risc0_3_1_route() {
+fn patched_route_rejects_legacy_and_tampering_without_consuming() {
     let env = Env::default();
     env.mock_all_auths();
     let verifier_id = env.register(RiscZeroGroth16Verifier, ());
     let verifier = RiscZeroGroth16VerifierClient::new(&env, &verifier_id);
     let legacy_selector = BytesN::from_array(&env, &[0x73, 0xc4, 0x57, 0xba]);
-    // Patched Groth16 selector published in RISC Zero advisory GHSA-g6qg-9j8p-7j87.
-    let patched_selector = BytesN::from_array(&env, &[0xe7, 0x1e, 0x66, 0x20]);
-    assert_eq!(verifier.selector(), legacy_selector);
+    let patched_selector = BytesN::from_array(&env, &CURRENT_SELECTOR);
+    assert_eq!(verifier.selector(), patched_selector);
 
     let admin = Address::generate(&env);
     let router_id = env.register(RiscZeroVerifierRouter, (admin,));
     let router = RiscZeroVerifierRouterClient::new(&env, &router_id);
-    router.add_verifier(&legacy_selector, &verifier_id);
+    router.add_verifier(&patched_selector, &verifier_id);
     assert_eq!(
-        router.get_verifier_by_selector(&legacy_selector),
+        router.get_verifier_by_selector(&patched_selector),
         verifier_id
     );
     assert_eq!(
-        router.try_get_verifier_by_selector(&patched_selector),
+        router.try_get_verifier_by_selector(&legacy_selector),
         Err(Ok(VerifierError::SelectorUnknown))
+    );
+
+    let old: Groth16Fixture = serde_json::from_str(include_str!(
+        "../../deployments/fixtures/2026-07-02/groth16_approved.json"
+    ))
+    .expect("legacy approved receipt");
+    let legacy_seal = Bytes::from_slice(&env, &decode_hex(&old.seal_hex));
+    let legacy_image = BytesN::from_array(&env, &decode_digest(&old.image_id_hex));
+    let legacy_digest = BytesN::from_array(&env, &decode_digest(&old.journal_digest_hex));
+    assert_eq!(
+        router.try_verify(&legacy_seal, &legacy_image, &legacy_digest),
+        Err(Ok(VerifierError::SelectorUnknown))
+    );
+
+    let fixture: Groth16Fixture =
+        serde_json::from_str(include_str!("../../fixtures/groth16_approved.json"))
+            .expect("current approved receipt");
+    let raw_seal = decode_hex(&fixture.seal_hex);
+    assert_eq!(raw_seal.len(), 260);
+    let seal = Bytes::from_slice(&env, &raw_seal);
+    let image_id = BytesN::from_array(&env, &decode_digest(&fixture.image_id_hex));
+    let mut raw_journal = decode_hex(&fixture.journal_hex);
+    let journal = PublicJournal::decode(&raw_journal).expect("current public journal");
+    let journal_bytes = Bytes::from_slice(&env, &raw_journal);
+    let nullifier = BytesN::from_array(&env, &journal.audit_nullifier);
+    let contract_id = register_guardrail(&env, router_id.clone(), image_id, &journal);
+    let guardrail = NeuroChainZkGuardrailClient::new(&env, &contract_id);
+    raw_journal[0] ^= 1;
+    let changed_journal = Bytes::from_slice(&env, &raw_journal);
+    let legacy_image_guardrail = register_guardrail(&env, router_id, legacy_image, &journal);
+    let legacy_image_guardrail = NeuroChainZkGuardrailClient::new(&env, &legacy_image_guardrail);
+    assert_eq!(
+        legacy_image_guardrail.try_verify_and_consume(&seal, &journal_bytes),
+        Err(Ok(AttestationError::InvalidAttestation))
+    );
+    assert!(!legacy_image_guardrail.is_consumed(&nullifier));
+    assert_eq!(
+        guardrail.try_verify_and_consume(&seal, &changed_journal),
+        Err(Ok(AttestationError::InvalidAttestation))
+    );
+    assert_eq!(
+        guardrail.try_verify_and_consume(&legacy_seal, &journal_bytes),
+        Err(Ok(AttestationError::InvalidAttestation))
+    );
+    assert!(!guardrail.is_consumed(&nullifier));
+
+    let result = guardrail.verify(&seal, &journal_bytes);
+    assert_eq!(result.next_step, NextStep::EligibleForSeparateApprovalFlow);
+    assert!(!guardrail.is_consumed(&nullifier));
+    assert_eq!(
+        guardrail
+            .verify_and_consume(&seal, &journal_bytes)
+            .audit_nullifier,
+        nullifier
+    );
+    assert_eq!(
+        guardrail.try_verify_and_consume(&seal, &journal_bytes),
+        Err(Ok(AttestationError::Replay))
     );
 }
 
