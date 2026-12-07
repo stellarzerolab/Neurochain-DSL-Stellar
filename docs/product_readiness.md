@@ -34,6 +34,26 @@ The whole-product quickstart intentionally continues to report
 Groth16 test must not change those fields. That command does not perform the
 separate cryptographic test itself.
 
+## Post-quantum migration readiness
+
+Stellar verifies account authorization through signatures. NeuroChain checks
+whether the agent's requested action satisfies policy and keeps execution
+approval separate.
+
+The 5 XLM planning case is the baseline. In a local MCP stdio check, policy
+approved the original plan. Changing either the amount to 50 XLM or the
+recipient caused Evaluate to reject the original ActionPlan hash. This
+exercises plan integrity before policy evaluation. The planned signer-side
+test will bind approval to the exact transaction, source account, and network
+as well as the ActionPlan.
+
+The migration test must preserve that approval boundary under the new
+signature method. The operator sets which methods the signing path accepts.
+Once a method is retired, an old approval or a request for that method must
+fail closed. The separate Groth16 evidence in this repository covers a
+Soroban contract call. Its proof system follows a separate migration track
+with its own acceptance tests.
+
 ## Repeat the local checks
 
 Use cached locked dependencies. These commands do not download dependencies,
