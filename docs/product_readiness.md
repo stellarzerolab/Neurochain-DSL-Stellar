@@ -131,10 +131,12 @@ The host boundary allowed a separate approval flow, rejected a second
 consumption with exit 4, and the Stellar encoder rejected the STARK receipt.
 
 The candidate relies on the hash and FRI assumptions described by RISC Zero.
-A Groth16 wrapper adds pairing-based security assumptions. Production use of
-the pinned Groth16 stack is gated by the upstream advisory discussed in
-[Security](security.md). [RISC Zero security model](https://dev.risczero.com/api/3.0/security-model)
-and [receipt formats](https://dev.risczero.com/api/3.0/recursion).
+A Groth16 wrapper adds pairing-based security assumptions. The 3.0.5
+measurement is historical compatibility evidence. RISC Zero 3.1.0 fixes
+issues affecting both receipt formats and requires new receipts. The pinned
+Stellar Groth16 verifier still uses the legacy parameters. [Security](security.md) ·
+[RISC Zero security release](https://github.com/risc0/risc0/releases/tag/v3.1.0) ·
+[RISC Zero security model](https://dev.risczero.com/api/3.0/security-model).
 
 ## Repeat the local checks
 

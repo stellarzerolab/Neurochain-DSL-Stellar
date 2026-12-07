@@ -1,8 +1,9 @@
-use groth16_verifier::RiscZeroGroth16Verifier;
+use groth16_verifier::{RiscZeroGroth16Verifier, RiscZeroGroth16VerifierClient};
 use neurochain_zk_guardrail_contract::{DecisionStatus, ExitCode, PublicJournal};
 use neurochain_zk_guardrail_soroban::{
     NeuroChainZkGuardrail, NeuroChainZkGuardrailClient, NextStep,
 };
+use risc0_interface::VerifierError;
 use risc0_router::{RiscZeroVerifierRouter, RiscZeroVerifierRouterClient};
 use serde::Deserialize;
 use soroban_sdk::{testutils::Address as _, Address, Bytes, BytesN, Env};
@@ -43,6 +44,31 @@ fn register_guardrail(
             journal.policy_version,
         ),
     )
+}
+
+#[test]
+fn pinned_verifier_has_no_risc0_3_1_route() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let verifier_id = env.register(RiscZeroGroth16Verifier, ());
+    let verifier = RiscZeroGroth16VerifierClient::new(&env, &verifier_id);
+    let legacy_selector = BytesN::from_array(&env, &[0x73, 0xc4, 0x57, 0xba]);
+    // Patched Groth16 selector published in RISC Zero advisory GHSA-g6qg-9j8p-7j87.
+    let patched_selector = BytesN::from_array(&env, &[0xe7, 0x1e, 0x66, 0x20]);
+    assert_eq!(verifier.selector(), legacy_selector);
+
+    let admin = Address::generate(&env);
+    let router_id = env.register(RiscZeroVerifierRouter, (admin,));
+    let router = RiscZeroVerifierRouterClient::new(&env, &router_id);
+    router.add_verifier(&legacy_selector, &verifier_id);
+    assert_eq!(
+        router.get_verifier_by_selector(&legacy_selector),
+        verifier_id
+    );
+    assert_eq!(
+        router.try_get_verifier_by_selector(&patched_selector),
+        Err(Ok(VerifierError::SelectorUnknown))
+    );
 }
 
 #[test]
