@@ -96,6 +96,15 @@ to run without an explicit `-Execute` switch and writes only secret-free
 deployment metadata. The pinned Nethermind verifier repository is not audited,
 so an independent security review remains required before production use.
 
+RISC Zero's [Groth16 security advisory](https://github.com/risc0/risc0/security/advisories/GHSA-g6qg-9j8p-7j87)
+lists the pinned host versions of `risc0-zkvm`, `risc0-circuit-recursion`
+and `risc0-groth16` in the affected ranges. The existing Groth16 fixture
+tests record compatibility with the pinned Stellar verifier. Before production
+use, establish a patched verifier and prover combination, regenerate receipts,
+and verify the selector and public bindings against the actual Stellar verifier.
+The vendor's advisory alone does not establish the patch status of the pinned
+Nethermind contracts.
+
 The read-only `/api/stellar/zk-attestation/view` endpoint validates only the
 public artifact bindings: canonical ActionPlan hash, journal digest, evaluator
 image ID and journal semantics. It deliberately does not claim Groth16

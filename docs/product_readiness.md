@@ -43,9 +43,9 @@ approval separate.
 The 5 XLM planning case is the baseline. In a local MCP stdio check, policy
 approved the original plan. Changing either the amount to 50 XLM or the
 recipient caused Evaluate to reject the original ActionPlan hash. This
-exercises plan integrity before policy evaluation. The planned signer-side
-test will bind approval to the exact transaction, source account, and network
-as well as the ActionPlan.
+exercises plan integrity before policy evaluation. The unsigned XDR test
+below also binds the approval fixture to the exact transaction, source
+account, network and ActionPlan.
 
 The migration test must preserve that approval boundary under the new
 signature method. The operator sets which methods the signing path accepts.
@@ -89,6 +89,52 @@ The approval, verifier outcomes and replay store in this test are fixtures.
 They exercise a proposed signer-side contract with unsigned XDR. A real
 signature over this transaction and the separate Groth16 migration require
 their own verification evidence.
+
+### Evaluate the standalone STARK candidate
+
+The candidate uses the existing Soroban `purchase_credits` fixture and RISC
+Zero's unwrapped `SuccinctReceipt`. The current Stellar seal encoder requires
+a Groth16 receipt, so this test runs on a local host. The public journal binds
+the typed ActionPlan, the policy commitment and version, the decision,
+the guest image and the audit nullifier. The guest publishes the journal
+without publishing the witness or policy rules.
+
+With the RISC Zero 3.0.5 `r0vm`, guest toolchain and locked Cargo cache already
+installed, run from the repository root in Linux or WSL:
+
+```bash
+RISC0_BUILD_LOCKED=1 RISC0_GUEST_LOGFILE=/dev/null RISC0_DEV_MODE=0 CARGO_NET_OFFLINE=true \
+  unshare -Urn cargo test --offline --locked \
+  --manifest-path hackathons/stellar-real-world-zk/risc0/Cargo.toml \
+  -p neurochain-zk-risc0-host succinct_checkpoint::succinct_receipt_checkpoint \
+  -- --ignored --exact --nocapture
+```
+
+The test uses the standalone prover's file mode and removes the scratch guest,
+synthetic input and receipt when it finishes. It compares the new journal with
+the checked-in Groth16 fixture, accounting for an image ID and nullifier
+change if the rebuilt guest produces a different image.
+
+A repeat of the same receipt is expected to fail after local nullifier
+consumption. The nullifier includes the guest image ID, so a migration to a
+new image still needs a rule that prevents the same action being accepted
+across both images. Stellar verifier support and chain resource costs need
+separate evidence. Local proving and verification timings cannot supply
+Soroban transaction CPU, memory, or fee measurements.
+
+On 2026-12-07, one WSL run produced a 223,554-byte serialized receipt with a
+222,668-byte STARK seal. The checked-in Stellar Groth16 seal, including its
+selector, is 260 bytes. The guest image ID matched, and the 164-byte journals
+were identical. Proving took 102.087 s and SDK verification took 86 ms on
+that host. Verification rejected a changed journal and a wrong image ID.
+The host boundary allowed a separate approval flow, rejected a second
+consumption with exit 4, and the Stellar encoder rejected the STARK receipt.
+
+The candidate relies on the hash and FRI assumptions described by RISC Zero.
+A Groth16 wrapper adds pairing-based security assumptions. Production use of
+the pinned Groth16 stack is gated by the upstream advisory discussed in
+[Security](security.md). [RISC Zero security model](https://dev.risczero.com/api/3.0/security-model)
+and [receipt formats](https://dev.risczero.com/api/3.0/recursion).
 
 ## Repeat the local checks
 
