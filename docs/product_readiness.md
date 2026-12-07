@@ -65,8 +65,30 @@ node --test tests/crypto_migration/ml_dsa_65.test.mjs
 ```
 
 The fixture contains only public verification inputs. This test covers the
-signature primitive. The 5 XLM signer-side approval test and the Groth16
-migration each need their own evidence. [Fixture source and license](../tests/crypto_migration/NIST-NOTICE.md).
+signature primitive. [Fixture source and license](../tests/crypto_migration/NIST-NOTICE.md).
+
+### Review the unsigned 5 XLM transaction
+
+The local test uses the Stellar SDK already locked in
+`services/x402-stellar-facilitator`. Run with that workspace's existing
+dependencies installed from its offline pnpm store.
+
+```powershell
+node --test tests/crypto_migration/stellar_payment_approval.test.mjs
+```
+
+The test builds and decodes a Stellar payment envelope and compares the
+SDK transaction hash using the selected network passphrase. The test-local
+approval binds the typed ActionPlan, exact unsigned transaction, policy
+version, protection profile and expiry. Changes to the amount, recipient,
+source, network, fee or ActionPlan are rejected. The test also checks
+single-use approval by ID, retirement of standalone Ed25519 in a simulated
+policy transition, and both verifier results in hybrid mode.
+
+The approval, verifier outcomes and replay store in this test are fixtures.
+They exercise a proposed signer-side contract with unsigned XDR. A real
+signature over this transaction and the separate Groth16 migration require
+their own verification evidence.
 
 ## Repeat the local checks
 
