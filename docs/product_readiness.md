@@ -54,6 +54,20 @@ fail closed. The separate Groth16 evidence in this repository covers a
 Soroban contract call. Its proof system follows a separate migration track
 with its own acceptance tests.
 
+### Verify an ML-DSA-65 fixture offline
+
+Run with Node.js 24.15 or later with ML-DSA support. This test verifies a public
+NIST ACVP signature and rejects changed message bytes, changed or absent
+context, and changed signature bytes.
+
+```powershell
+node --test tests/crypto_migration/ml_dsa_65.test.mjs
+```
+
+The fixture contains only public verification inputs. This test covers the
+signature primitive. The 5 XLM signer-side approval test and the Groth16
+migration each need their own evidence. [Fixture source and license](../tests/crypto_migration/NIST-NOTICE.md).
+
 ## Repeat the local checks
 
 Use cached locked dependencies. These commands do not download dependencies,
