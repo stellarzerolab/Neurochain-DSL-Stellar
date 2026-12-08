@@ -32,6 +32,11 @@ policy mismatches for Soroban invoke args (`address` / `bytes` / `symbol` /
 `u64`) are treated as `slot_type_error -> Unknown -> safe no-submit` in intent
 mode (blocked flow / API plan execution path).
 
+Intent-derived Stellar payments with a negative amount produce an
+`Unknown` plan and a `slot_type_error` before any payment can be built.
+Intent flow, API guardrails, and MCP evaluation use the existing
+`intent_safety` block with exit code `5`.
+
 x402 audit/store/facilitator-boundary safety note (Stellar server path): `/api/x402/stellar/intent-plan` is an access/payment gate in front of the same guardrail pipeline, not a submit path. Payment verification sits behind `src/x402_facilitator.rs`; `NC_X402_STELLAR_VERIFIER=mock` selects the local development verifier (`PAYMENT-SIGNATURE: paid:<challenge_id>`), while `NC_X402_STELLAR_VERIFIER=facilitator` emits an official Base64 x402 v2 `PAYMENT-REQUIRED` challenge and accepts a bounded v2 `PAYMENT-SIGNATURE` payload. Facilitator mode requires validated endpoint, resource, network, asset, amount, receiver, timeout, persistent store, and audit configuration. Its blocking HTTP client is constructed and dropped inside the server's blocking worker. The authenticated runtime performs only `supported -> verify`; accepted verification is persistently bound to the exact network, payload, requirements, and idempotency key through a canonical SHA-256 request digest. Repeated identical requests reuse the pending verification without another facilitator call, while binding mismatches fail closed. The offline settlement state machine permits one transition from `verified_pending_settlement` to `settlement_in_progress`; success alone finalizes the challenge. Rejection is terminal, and a transport error after the settlement attempt begins, or a process restart becomes `settlement_outcome_unknown`, which blocks automatic retry until external reconciliation. Settlement audit rows contain only identifiers, request digest, timestamps, state, and an optional public transaction hash, never payment payloads or signatures. The runtime still returns `payment_verified_settlement_required`, keeps guardrails `not_run`, and preserves `underlying_action_submit_allowed=false`. Production runtime envs (`NC_ENV`, `APP_ENV`, or `RUST_ENV` set to `production`) disable the mock verifier. `requires_approval` is an explicit no-submit approval boundary: payment can be finalized and guardrails can pass only through the development mock path today, but the response still must not sign, submit, or broadcast. If `NC_X402_STELLAR_AUDIT_PATH` is set, the server appends safe JSONL audit rows for payment-required, approved, `requires_approval`, blocked, replay, expired, invalid payment, and future settlement states. If `NC_X402_STELLAR_STORE_PATH` is set, the server persists challenge, verification binding, settlement, and replay state across restarts; if the configured store cannot be loaded, x402 requests fail closed with `state_unavailable` instead of falling back to memory. Audit rows and the store must not persist the raw `PAYMENT-SIGNATURE` header, payment payload, payment requirements, invalid payment proofs, or the mock `paid:<challenge_id>` signature material. `/api/stellar/intent-plan` accepts server-side model ids, not arbitrary client-provided `model_path` values. The authenticated facilitator client reads `NC_X402_FACILITATOR_API_KEY` only at request time, marks the Authorization header sensitive, disables redirects, bounds response size and timeout, and must never log, serialize, fixture, or store the key. One explicitly approved live testnet rejection probe confirmed the authenticated `/verify` wire path with an unsigned malformed fixture; it did not prove a valid payment. The raw HTTP `/settle` transport exists, but server runtime settlement remains disabled.
 
 The Rust facilitator client includes an authenticated x402 v2 `/settle`
@@ -88,6 +93,23 @@ not a testnet or mainnet claim. The optional testnet deployment script refuses
 to run without an explicit `-Execute` switch and writes only secret-free
 deployment metadata. The pinned Nethermind verifier repository is not audited,
 so an independent security review remains required before production use.
+
+The RISC Zero 3.1.0 security release requires regenerated Groth16 and
+Succinct receipts. The Soroban SDK tests use Nethermind's verifier code
+built with the patched 3.1.0 parameters and selector `e71e6620`. The current
+test route rejects the legacy selector `73c457ba`, a mismatched evaluator
+image, a changed journal and a repeated consume. The legacy receipts are
+preserved with the July 2026 testnet record.
+[RISC Zero security release](https://github.com/risc0/risc0/releases/tag/v3.1.0) ·
+[Groth16 advisory](https://github.com/risc0/risc0/security/advisories/GHSA-g6qg-9j8p-7j87) ·
+[Verifier provenance](../hackathons/stellar-real-world-zk/soroban/vendor/stellar-risc0-verifier/README.md).
+
+Before a network rollout, establish the cutover for previously consumed
+actions. The nullifier includes the evaluator image ID, so a new image can
+produce a different nullifier for the same action. The local tests cover
+one configured image and router at a time. A deployment needs evidence
+that the legacy route is disabled and the cutover prevents replay across
+images. Groth16 still relies on BN254 pairings.
 
 The read-only `/api/stellar/zk-attestation/view` endpoint validates only the
 public artifact bindings: canonical ActionPlan hash, journal digest, evaluator

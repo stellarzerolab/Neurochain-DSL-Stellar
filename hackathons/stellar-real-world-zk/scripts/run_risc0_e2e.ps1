@@ -4,6 +4,7 @@ param(
     [string]$Scenario = "approved",
     [string]$InputPath,
     [string]$OutputPath,
+    [string]$RiscZeroBinDir,
     [switch]$CheckInput
 )
 
@@ -35,6 +36,12 @@ function Convert-WindowsPathToWsl {
 }
 
 $toolPath = "$wslHome/.risc0/bin:$wslHome/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+if (-not [string]::IsNullOrWhiteSpace($RiscZeroBinDir)) {
+    if (!$RiscZeroBinDir.StartsWith("/") -or $RiscZeroBinDir.Contains(":")) {
+        throw "-RiscZeroBinDir requires an absolute WSL directory."
+    }
+    $toolPath = "${RiscZeroBinDir}:$toolPath"
+}
 $hostArguments = @($Scenario)
 $artifactName = switch ($Scenario) {
     "approved" { "neurochain-zk-stellar-proof.json" }
@@ -65,7 +72,19 @@ elseif ($CheckInput) {
     throw "-CheckInput requires -InputPath."
 }
 
-& wsl.exe -d $WslDistribution --cd $risc0WslPath -- env -u RISC0_DEV_MODE "PATH=$toolPath" cargo run --release -p neurochain-zk-risc0-host -- @hostArguments
+$proverEnv = @("PATH=$toolPath", "RISC0_BUILD_LOCKED=1")
+if (-not $CheckInput) {
+    $r0vmPath = (& wsl.exe -d $WslDistribution -- env "PATH=$toolPath" which r0vm)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($r0vmPath)) {
+        throw "Install r0vm 3.1.0 or pass its directory with -RiscZeroBinDir."
+    }
+    $r0vmVersion = (& wsl.exe -d $WslDistribution -- $r0vmPath --version)
+    if ($LASTEXITCODE -ne 0 -or "$r0vmVersion".Trim() -ne "risc0-r0vm 3.1.0") {
+        throw "Expected r0vm 3.1.0, found '$r0vmVersion'."
+    }
+    $proverEnv += @("RISC0_SERVER_PATH=$r0vmPath", "RISC0_PROVER=ipc")
+}
+& wsl.exe -d $WslDistribution --cd $risc0WslPath -- env -u RISC0_DEV_MODE @proverEnv cargo run --locked --release -p neurochain-zk-risc0-host -- @hostArguments
 if ($LASTEXITCODE -ne 0) {
     throw "RISC Zero end-to-end run failed with exit code $LASTEXITCODE."
 }
@@ -89,8 +108,8 @@ if (@(Compare-Object $expectedFields $actualFields).Count -ne 0) {
 if ($artifact.schema_version -ne 1) {
     throw "Unsupported Stellar proof artifact schema version."
 }
-if ($artifact.seal_hex -notmatch '^[0-9a-f]+$' -or $artifact.seal_hex.Length -le 8) {
-    throw "Groth16 seal must be lowercase hex with a four-byte routing selector."
+if ($artifact.seal_hex -cnotmatch '^e71e6620[0-9a-f]{512}$') {
+    throw "Expected a 260-byte Groth16 seal with the RISC Zero 3.1.0 routing selector."
 }
 if ($artifact.image_id_hex -notmatch '^[0-9a-f]{64}$') {
     throw "Evaluator image id must be exactly 32 bytes of lowercase hex."

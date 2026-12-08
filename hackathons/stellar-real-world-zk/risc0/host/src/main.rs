@@ -617,3 +617,6 @@ fn main() {
     println!("proof_kind=groth16");
     println!("stellar_artifact={}", artifact_path.display());
 }
+
+#[cfg(test)]
+mod succinct_checkpoint;

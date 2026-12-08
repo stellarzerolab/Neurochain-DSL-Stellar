@@ -65,7 +65,7 @@ fn create_fake_zk_stellar_cli_with_action_plan_hash(
     let cli_path = dir.path().join("stellar-zk");
 
     let accepted = format!(
-        r#"{{"action_plan_hash":"{action_plan_hash}","policy_commitment":"f208fb657dcf4a6b4f339e6402da536dd1f86a3e353282426d622c1bb5e21150","policy_version":7,"decision_status":0,"exit_code":0,"reason_code":0,"requires_approval":false,"audit_nullifier":"c62e6a97e27f67c0370a45b52ff84f27796b9d7f55df02ad35aff2e90b7328da","next_step":"EligibleForSeparateApprovalFlow"}}"#
+        r#"{{"action_plan_hash":"{action_plan_hash}","policy_commitment":"f208fb657dcf4a6b4f339e6402da536dd1f86a3e353282426d622c1bb5e21150","policy_version":7,"decision_status":0,"exit_code":0,"reason_code":0,"requires_approval":false,"audit_nullifier":"91c7c39560d86a4885bffb1c285e237d237fd0b955d847c01ba050aff76a18c3","next_step":"EligibleForSeparateApprovalFlow"}}"#
     );
     #[cfg(windows)]
     let script = format!(
@@ -1193,6 +1193,30 @@ fn stellar_repl_intent_safety_block_reports_step_code_5() {
     );
     assert!(combined.contains("Intent safety guard blocked flow"));
     assert!(combined.contains("repl step returned code 5"));
+}
+
+#[test]
+fn stellar_repl_plan_only_rejects_negative_payment_amount() {
+    let model_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("models/intent_stellar/model.onnx");
+    if !model_path.exists() {
+        eprintln!("skipping test; missing model: {}", model_path.display());
+        return;
+    }
+    let recipient = "GBSBBQGSMZEZJLPCQZFIDSEUSUEZVKP3KHS3JKV27BSWWTUL35VEL72P";
+    let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("neurochain-stellar"));
+    cmd.args(["--repl", "--no-flow", "--intent-model"])
+        .arg(&model_path)
+        .args(["--intent-threshold", "0.55"])
+        .write_stdin(format!("Transfer -5 XLM to {recipient}\n\nexit\n\n"))
+        .assert()
+        .success()
+        .stdout(contains("\"kind\": \"unknown\""))
+        .stdout(contains(
+            "slot_type_error: TransferXLM amount cannot be negative",
+        ))
+        .stdout(contains("\"kind\": \"stellar_payment\"").not())
+        .stderr(contains("=== Preview ===").not());
 }
 
 #[test]

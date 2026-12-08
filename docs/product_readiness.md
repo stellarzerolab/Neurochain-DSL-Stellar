@@ -10,8 +10,8 @@ to execute are different things.
 | Surface | Evidence | What it establishes | What it does not establish |
 | --- | --- | --- | --- |
 | Whole-product offline quickstart | `tests/product_local_quickstart.rs` and versioned quickstart fixtures | Discovery, access-state fixture, typed ActionPlan, policy decision, local ZK binding and an exact capability gate; all 12 authority fields remain false. | New proof generation, cryptographic verification, live payment or service dispatch. |
-| Genuine Groth16 verification offline | `hackathons/stellar-real-world-zk/soroban/tests/groth16_proof.rs` | Existing genuine proofs verify through the pinned verifier, including router paths for approved, requires-approval and blocked/exit-3 decisions, in the Soroban SDK test environment. | Availability or state of any deployed contract now; production signing, execution or submission permission. |
-| Historical ZK testnet record | `hackathons/stellar-real-world-zk/deployments/testnet.json` | The 2026-07-02 record identifies a three-contract testnet deployment, pinned hashes and three recorded read-only verification results. Its public bindings can be checked against the current proof fixtures offline. | A current live check, protection from network resets, a new deployment or a production security audit. |
+| Genuine Groth16 verification offline | `hackathons/stellar-real-world-zk/soroban/tests/groth16_proof.rs` | Regenerated RISC Zero 3.1.0 proofs verify through selector `e71e6620` for approved, requires-approval and blocked/exit-3 decisions in the Soroban SDK test environment. | Availability or state of any deployed contract now; production signing, execution or submission permission. |
+| Historical ZK testnet record | `hackathons/stellar-real-world-zk/deployments/testnet.json` | The 2026-07-02 record identifies a three-contract testnet deployment, pinned hashes and three recorded read-only verification results. Its public bindings are checked against the archived receipts under `deployments/fixtures/2026-07-02/`. | A current live check, protection from network resets, a new deployment or a production security audit. |
 | x402 canonical client E2E | `examples/x402_stellar_conformance/readiness.json` | Canonical offline-reference evidence is checked, while `exact_canonical_client_e2e` remains `approval_blocked`. | An authorized successful live payment/verify/settlement E2E. The three historical `outcome_unknown` attempts are not retried or reinterpreted. |
 | Full manual acceptance with Ville | The sequence below and a dated project-memory acceptance record | What Ville actually tried, understood and observed across the existing product surfaces. | Completion merely because automated tests or an earlier partial UX pass succeeded. |
 
@@ -33,6 +33,117 @@ The whole-product quickstart intentionally continues to report
 `local_binding_only_cryptographic_stellar_verify_not_run`. A passing separate
 Groth16 test must not change those fields. That command does not perform the
 separate cryptographic test itself.
+
+## Post-quantum migration readiness
+
+Stellar verifies account authorization through signatures. NeuroChain checks
+whether the agent's requested action satisfies policy and keeps execution
+approval separate.
+
+The 5 XLM planning case is the baseline. In a local MCP stdio check, policy
+approved the original plan. Changing either the amount to 50 XLM or the
+recipient caused Evaluate to reject the original ActionPlan hash. This
+exercises plan integrity before policy evaluation. The unsigned XDR test
+below also binds the approval fixture to the exact transaction, source
+account, network and ActionPlan.
+
+The migration test must preserve that approval boundary under the new
+signature method. The operator sets which methods the signing path accepts.
+Once a method is retired, an old approval or a request for that method must
+fail closed. The separate Groth16 evidence in this repository covers a
+Soroban contract call. Its proof system follows a separate migration track
+with its own acceptance tests.
+
+### Verify an ML-DSA-65 fixture offline
+
+Run with Node.js 24.15 or later with ML-DSA support. This test verifies a public
+NIST ACVP signature and rejects changed message bytes, changed or absent
+context, and changed signature bytes.
+
+```powershell
+node --test tests/crypto_migration/ml_dsa_65.test.mjs
+```
+
+The fixture contains only public verification inputs. This test covers the
+signature primitive. [Fixture source and license](../tests/crypto_migration/NIST-NOTICE.md).
+
+### Review the unsigned 5 XLM transaction
+
+The local test uses the Stellar SDK already locked in
+`services/x402-stellar-facilitator`. Run with that workspace's existing
+dependencies installed from its offline pnpm store.
+
+```powershell
+node --test tests/crypto_migration/stellar_payment_approval.test.mjs
+```
+
+The test builds and decodes a Stellar payment envelope and compares the
+SDK transaction hash using the selected network passphrase. The test-local
+approval binds the typed ActionPlan, exact unsigned transaction, policy
+version, protection profile and expiry. Changes to the amount, recipient,
+source, network, fee or ActionPlan are rejected. The test also checks
+single-use approval by ID, retirement of standalone Ed25519 in a simulated
+policy transition, and both verifier results in hybrid mode.
+
+The approval, verifier outcomes and replay store in this test are fixtures.
+They exercise a proposed signer-side contract with unsigned XDR. A real
+signature over this transaction and the separate Groth16 migration require
+their own verification evidence.
+
+### Evaluate the standalone STARK candidate
+
+The candidate uses the existing Soroban `purchase_credits` fixture and RISC
+Zero's unwrapped `SuccinctReceipt`. The current Stellar seal encoder requires
+a Groth16 receipt, so this test runs on a local host. The public journal binds
+the typed ActionPlan, the policy commitment and version, the decision,
+the guest image and the audit nullifier. The guest publishes the journal
+without publishing the witness or policy rules.
+
+With the RISC Zero 3.1.0 `r0vm`, guest toolchain and locked Cargo cache already
+installed, run from the repository root in Linux or WSL:
+
+```bash
+RISC0_BUILD_LOCKED=1 RISC0_GUEST_LOGFILE=/dev/null RISC0_DEV_MODE=0 CARGO_NET_OFFLINE=true \
+  unshare -Urn cargo test --offline --locked \
+  --manifest-path hackathons/stellar-real-world-zk/risc0/Cargo.toml \
+  -p neurochain-zk-risc0-host succinct_checkpoint::succinct_receipt_checkpoint \
+  -- --ignored --exact --nocapture
+```
+
+The test uses the standalone prover's file mode and removes the scratch guest,
+synthetic input and receipt when it finishes. It compares the new journal with
+the checked-in Groth16 fixture, accounting for an image ID and nullifier
+change if the rebuilt guest produces a different image.
+
+A repeat of the same receipt is expected to fail after local nullifier
+consumption. The nullifier includes the guest image ID, so a migration to a
+new image still needs a rule that prevents the same action being accepted
+across both images. Stellar verifier support and chain resource costs need
+separate evidence. Local proving and verification timings cannot supply
+Soroban transaction CPU, memory, or fee measurements.
+
+On 2026-12-07, one WSL run produced a 223,554-byte serialized receipt with a
+222,668-byte STARK seal. The checked-in Stellar Groth16 seal, including its
+selector, is 260 bytes. The guest image ID matched, and the 164-byte journals
+were identical. Proving took 102.087 s and SDK verification took 86 ms on
+that host. Verification rejected a changed journal and a wrong image ID.
+The host boundary allowed a separate approval flow, rejected a second
+consumption with exit 4, and the Stellar encoder rejected the STARK receipt.
+
+The candidate relies on the hash and FRI assumptions described by RISC Zero.
+A Groth16 wrapper adds pairing-based security assumptions. The 3.0.5
+measurement is historical compatibility evidence. A subsequent offline
+3.1.0 run produced a 223,554-byte STARK receipt with a 164-byte journal.
+The rebuilt evaluator image changed from the July deployment, which also
+changed the nullifier. Soroban SDK verification of the regenerated
+Groth16 receipts uses selector `e71e6620`. Network rollout and replay
+across evaluator images remain separate. The build used for the bundled
+receipts came from an isolated Linux source snapshot. A rebuild from the
+Windows checkout mounted in WSL produced a different image ID with the
+same lockfiles. Verify the exact image ID before using any generated proof
+with a configured verifier. [Security](security.md) ·
+[RISC Zero security release](https://github.com/risc0/risc0/releases/tag/v3.1.0) ·
+[RISC Zero security model](https://dev.risczero.com/api/3.0/security-model).
 
 ## Repeat the local checks
 

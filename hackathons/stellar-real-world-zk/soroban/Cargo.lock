@@ -342,7 +342,6 @@ dependencies = [
 [[package]]
 name = "build-utils"
 version = "0.1.0"
-source = "git+https://github.com/NethermindEth/stellar-risc0-verifier?rev=e8ff6ea202db195352c0141ecc533ff649393fe4#e8ff6ea202db195352c0141ecc533ff649393fe4"
 dependencies = [
  "ark-bn254 0.5.0",
  "ark-ec 0.5.0",
@@ -857,7 +856,6 @@ dependencies = [
 [[package]]
 name = "groth16-verifier"
 version = "0.1.0"
-source = "git+https://github.com/NethermindEth/stellar-risc0-verifier?rev=e8ff6ea202db195352c0141ecc533ff649393fe4#e8ff6ea202db195352c0141ecc533ff649393fe4"
 dependencies = [
  "ark-bn254 0.5.0",
  "ark-ec 0.5.0",

@@ -28,7 +28,8 @@ $FixtureName = switch ($Scenario) {
     "requires_approval" { "groth16_requires_approval.json" }
     "blocked_allowlist" { "groth16_blocked_exit_3.json" }
 }
-$FixturePath = Join-Path $ProjectRoot "fixtures\$FixtureName"
+# This reproduction uses the historical Protocol 26 WASM hashes and selector.
+$FixturePath = Join-Path $ProjectRoot "deployments\fixtures\2026-07-02\$FixtureName"
 $AppManifest = Join-Path $ProjectRoot "soroban\Cargo.toml"
 $ExpectedDecisionStatus = switch ($Scenario) {
     "approved" { 0 }

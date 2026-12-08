@@ -15,7 +15,7 @@ risc0-interface = { git = "https://github.com/NethermindEth/stellar-risc0-verifi
 soroban-sdk = "=25.1.0"
 
 [dev-dependencies]
-groth16-verifier = { git = "https://github.com/NethermindEth/stellar-risc0-verifier", rev = "e8ff6ea202db195352c0141ecc533ff649393fe4", package = "groth16-verifier" }
+groth16-verifier = { path = "vendor/stellar-risc0-verifier/contracts/groth16-verifier" }
 hex = "0.4.3"
 mock-verifier = { git = "https://github.com/NethermindEth/stellar-risc0-verifier", rev = "e8ff6ea202db195352c0141ecc533ff649393fe4", package = "mock-verifier" }
 neurochain-zk-guardrail-contract = { path = "../shared", features = ["alloc"] }

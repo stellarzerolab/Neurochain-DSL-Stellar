@@ -1388,7 +1388,7 @@ mod tests {
             "exit_code": 0,
             "reason_code": 0,
             "requires_approval": false,
-            "audit_nullifier": "c62e6a97e27f67c0370a45b52ff84f27796b9d7f55df02ad35aff2e90b7328da",
+            "audit_nullifier": "91c7c39560d86a4885bffb1c285e237d237fd0b955d847c01ba050aff76a18c3",
             "next_step": "EligibleForSeparateApprovalFlow"
         })
         .to_string()

@@ -239,7 +239,7 @@ fn public_journal_fixture_matrix_locks_exit_semantics() {
 }
 
 #[test]
-fn historical_testnet_record_matches_current_public_proof_bindings() {
+fn historical_testnet_record_matches_archived_public_proof_bindings() {
     // Windows PowerShell wrote this historical record with a UTF-8 BOM.
     // Decode that encoding marker without rewriting the evidence file.
     let raw = include_str!("../hackathons/stellar-real-world-zk/deployments/testnet.json");
@@ -272,10 +272,6 @@ fn historical_testnet_record_matches_current_public_proof_bindings() {
     );
     let verifier_revision = "e8ff6ea202db195352c0141ecc533ff649393fe4";
     assert_eq!(record["verifier_upstream_commit"], verifier_revision);
-    assert!(
-        include_str!("../hackathons/stellar-real-world-zk/soroban/Cargo.toml")
-            .contains(&format!("rev = \"{verifier_revision}\""))
-    );
     assert_hex32(&record["evaluator_image_id"], "evaluator image ID");
     let selector = record["selector"].as_str().expect("selector string");
     assert_eq!(selector, "73c457ba");
@@ -352,8 +348,12 @@ fn historical_testnet_record_matches_current_public_proof_bindings() {
             ),
             _ => panic!("unexpected historical scenario: {scenario}"),
         };
+        let archived_fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("hackathons/stellar-real-world-zk/deployments/fixtures/2026-07-02")
+            .join(proof_name);
         let proof: ZkProofArtifact =
-            serde_json::from_value(fixture(proof_name)).expect("strict public proof fixture");
+            serde_json::from_str(&fs::read_to_string(archived_fixture).expect("archived receipt"))
+                .expect("strict historical proof fixture");
         assert_eq!(proof.schema_version, 1);
         assert!(proof.seal_hex.starts_with(selector));
         let journal_bytes = hex::decode(&proof.journal_hex).expect("journal hex");
@@ -409,5 +409,49 @@ fn readiness_docs_separate_offline_crypto_historical_and_live_evidence() {
         "An independent developer's usefulness assessment comes after Ville's own",
     ] {
         assert!(docs.contains(required), "readiness docs missing {required}");
+    }
+}
+
+#[test]
+fn current_proofs_share_the_patched_image_and_preserve_decisions() {
+    let mut evaluator_image = None;
+    for name in [
+        "groth16_approved.json",
+        "groth16_requires_approval.json",
+        "groth16_blocked_exit_3.json",
+    ] {
+        let current: ZkProofArtifact =
+            serde_json::from_value(fixture(name)).expect("current proof");
+        let archived_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("hackathons/stellar-real-world-zk/deployments/fixtures/2026-07-02")
+            .join(name);
+        let archived: ZkProofArtifact =
+            serde_json::from_str(&fs::read_to_string(archived_path).expect("archived proof"))
+                .expect("historical proof");
+
+        assert_eq!(current.seal_hex.len(), 520);
+        assert!(current.seal_hex.starts_with("e71e6620"));
+        assert!(archived.seal_hex.starts_with("73c457ba"));
+        let bytes = hex::decode(&current.journal_hex).expect("current journal hex");
+        assert_eq!(
+            hex::encode(Sha256::digest(&bytes)),
+            current.journal_digest_hex
+        );
+        let journal = PublicJournal::decode(&bytes).expect("current journal");
+        assert_eq!(
+            hex::encode(journal.evaluator_image_id),
+            current.image_id_hex
+        );
+        assert_eq!(
+            journal.evaluator_image_id,
+            *evaluator_image.get_or_insert(journal.evaluator_image_id)
+        );
+        let old_bytes = hex::decode(&archived.journal_hex).expect("historical journal hex");
+        let mut old = PublicJournal::decode(&old_bytes).expect("historical journal");
+        assert_ne!(old.evaluator_image_id, journal.evaluator_image_id);
+        assert_ne!(old.audit_nullifier, journal.audit_nullifier);
+        old.evaluator_image_id = journal.evaluator_image_id;
+        old.audit_nullifier = journal.audit_nullifier;
+        assert_eq!(old, journal, "other public bindings must match for {name}");
     }
 }

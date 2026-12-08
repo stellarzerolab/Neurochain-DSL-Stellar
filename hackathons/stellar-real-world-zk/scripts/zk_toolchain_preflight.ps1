@@ -2,10 +2,16 @@ param(
     [ValidateSet("Text", "Json")]
     [string]$Format = "Text",
     [string]$WslDistribution = "Ubuntu",
+    [string]$RiscZeroBinDir,
     [switch]$RequireReady
 )
 
 $ErrorActionPreference = "Stop"
+$proverImage = "risczero/risc0-groth16-prover:v2026-10-20.1"
+$proverDigest = "risczero/risc0-groth16-prover@sha256:49093ed164b82aca9305dd80e4a6eb996bd443201ac7bd50b52909b2761ef583"
+if ($RiscZeroBinDir -and (!$RiscZeroBinDir.StartsWith("/") -or $RiscZeroBinDir.Contains(":"))) {
+    throw "-RiscZeroBinDir requires an absolute WSL directory."
+}
 
 function Get-VersionText {
     param(
@@ -108,9 +114,9 @@ if ($wsl.available) {
         -Arguments @("HOME")
     if (-not [string]::IsNullOrWhiteSpace($wslHome)) {
         $candidateRzup = "$wslHome/.risc0/bin/rzup"
-        $candidateCargo = "$wslHome/.cargo/bin/cargo"
-        $candidateCargoRiscZero = "$wslHome/.cargo/bin/cargo-risczero"
-        $candidateR0vm = "$wslHome/.cargo/bin/r0vm"
+        $binDir = if ($RiscZeroBinDir) { $RiscZeroBinDir } else { "$wslHome/.risc0/bin" }
+        $candidateCargoRiscZero = "$binDir/cargo-risczero"
+        $candidateR0vm = "$binDir/r0vm"
         $candidateDocker = "/usr/bin/docker"
         $wslRzupVersion = Get-WslText `
             -Distribution $WslDistribution `
@@ -118,19 +124,12 @@ if ($wsl.available) {
             -Arguments @("--version")
         $wslCargoRiscZeroVersion = Get-WslText `
             -Distribution $WslDistribution `
-            -Executable $candidateCargo `
+            -Executable $candidateCargoRiscZero `
             -Arguments @("risczero", "--version")
         $wslR0vmVersion = Get-WslText `
             -Distribution $WslDistribution `
             -Executable $candidateR0vm `
             -Arguments @("--version")
-        $wslRzupShow = Get-WslText `
-            -Distribution $WslDistribution `
-            -Executable $candidateRzup `
-            -Arguments @("show")
-        if ($wslRzupShow -match "risc0-groth16\s+\*\s+([0-9.]+)") {
-            $wslGroth16Version = $Matches[1]
-        }
         $wslDockerVersion = Get-WslText `
             -Distribution $WslDistribution `
             -Executable $candidateDocker `
@@ -139,6 +138,11 @@ if ($wsl.available) {
             -Distribution $WslDistribution `
             -Executable $candidateDocker `
             -Arguments @("info", "--format", "{{.ServerVersion}}")
+        $wslProverId = Get-WslText -Distribution $WslDistribution -Executable $candidateDocker `
+            -Arguments @("image", "inspect", "--format", "{{.Id}}", $proverImage)
+        $wslProverDigestId = Get-WslText -Distribution $WslDistribution -Executable $candidateDocker `
+            -Arguments @("image", "inspect", "--format", "{{.Id}}", $proverDigest)
+        $wslGroth16Ready = $wslProverId -match '^sha256:[0-9a-f]{64}$' -and $wslProverId -eq $wslProverDigestId
         if (-not [string]::IsNullOrWhiteSpace($wslRzupVersion)) {
             $wslRzupPath = $candidateRzup
         }
@@ -157,15 +161,15 @@ if ($wsl.available) {
         available = (
             -not [string]::IsNullOrWhiteSpace($wslRzupPath) -and
             -not [string]::IsNullOrWhiteSpace($wslCargoRiscZeroPath) -and
-            -not [string]::IsNullOrWhiteSpace($wslR0vmPath) -and
-            -not [string]::IsNullOrWhiteSpace($wslCargoRiscZeroVersion)
+            $wslR0vmVersion -eq "risc0-r0vm 3.1.0" -and
+            $wslCargoRiscZeroVersion -eq "cargo-risczero 3.1.0"
         )
         rzup_path = $wslRzupPath
         cargo_risczero_path = $wslCargoRiscZeroPath
         r0vm_path = $wslR0vmPath
         cargo_risczero_version = $wslCargoRiscZeroVersion
-        groth16_available = -not [string]::IsNullOrWhiteSpace($wslGroth16Version)
-        groth16_version = $wslGroth16Version
+        groth16_available = [bool]$wslGroth16Ready
+        groth16_version = if ($wslGroth16Ready) { "v2026-10-20.1" } else { $null }
         docker_path = $wslDockerPath
         docker_version = $wslDockerVersion
         docker_server_version = $wslDockerServerVersion
@@ -187,11 +191,14 @@ if ($rustup.available) {
 
 $rustReady = $rustc.available -and $cargo.available -and $rustup.available
 $stellarReady = $stellar.available -and ($installedTargets -contains "wasm32v1-none")
-$nativeRiscZeroReady = $rzup.available -and $cargoRiscZero.available -and $r0vm.available
-$nativeRzupShow = if ($rzup.available) {
-    Get-VersionText -Executable "rzup" -Arguments @("show")
+$nativeRiscZeroReady = $rzup.available -and $cargoRiscZero.version -eq "cargo-risczero 3.1.0" -and $r0vm.version -eq "risc0-r0vm 3.1.0"
+$nativeProverId = if ($docker.available) {
+    Get-VersionText -Executable "docker" -Arguments @("image", "inspect", "--format", "{{.Id}}", $proverImage)
 }
-$nativeGroth16Ready = $nativeRzupShow -match "risc0-groth16\s+\*\s+([0-9.]+)"
+$nativeProverDigestId = if ($docker.available) {
+    Get-VersionText -Executable "docker" -Arguments @("image", "inspect", "--format", "{{.Id}}", $proverDigest)
+}
+$nativeGroth16Ready = $nativeProverId -match '^sha256:[0-9a-f]{64}$' -and $nativeProverId -eq $nativeProverDigestId
 $nativeDockerServerVersion = if ($docker.available) {
     Get-VersionText -Executable "docker" -Arguments @("info", "--format", "{{.ServerVersion}}")
 }
@@ -217,9 +224,9 @@ if (-not $rustup.available) { $missing.Add("rustup") }
 if (-not $stellar.available) { $missing.Add("stellar") }
 if ($installedTargets -notcontains "wasm32v1-none") { $missing.Add("rust target wasm32v1-none") }
 if (-not $riscZeroReady) {
-    $missing.Add("RISC Zero toolchain (rzup, cargo risczero, r0vm)")
+    $missing.Add("RISC Zero 3.1.0 toolchain (rzup, cargo risczero, r0vm)")
 }
-if (-not $groth16Ready) { $missing.Add("RISC Zero Groth16 component") }
+if (-not $groth16Ready) { $missing.Add("verified local Groth16 prover image tagged $proverImage") }
 if (-not $dockerReady) { $missing.Add("running Docker daemon") }
 
 $result = [pscustomobject][ordered]@{
