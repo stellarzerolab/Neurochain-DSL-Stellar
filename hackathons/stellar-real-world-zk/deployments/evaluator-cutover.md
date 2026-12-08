@@ -106,6 +106,18 @@ history or a partially failed import leaves the store closed.
 The pilot models the recovery input supplied by a trusted operator.
 Production needs an authoritative claim history outside the backup's
 rollback boundary. The database cannot detect a stale restore on its own.
+The checkpoint test models a recovery coordinator that freezes the scope,
+pins the current recovery epoch, and retains an ordered claim count and
+SHA-256 digest of the history outside the restored database. Missing or
+reordered claims and checkpoints for an older epoch or another scope keep
+the database closed. Only matching evidence can start reconciliation.
+
+The digest checks equality with the expected history. Production still has
+to establish the issuer's authority, the latest epoch, and the checkpoint's
+durable coverage of every claim that could have reached execution. Keep
+both source and restored execution gates closed if any of these are
+uncertain. The separate directories in this test model the trust boundary.
+
 The execution gate also needs a separate way to establish the outcome of an
 attempt whose response was lost. Keep the claim in place and the operation
 closed pending reconciliation. The pilot exercises process termination with

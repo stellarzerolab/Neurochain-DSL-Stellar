@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
-import { mkdtempDisposableSync, realpathSync } from 'node:fs';
+import { mkdtempDisposableSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { backup } from 'node:sqlite';
 import { test } from 'node:test';
-import { approvals, createStore, insertClaim, openCheckedStore, readClaims } from './sqlite_claim_fixture.mjs';
+import {
+  approvals,
+  createStore,
+  insertClaim,
+  openCheckedStore,
+  openRecoveredStore,
+  readClaims,
+  recoveryCheckpoint,
+} from './sqlite_claim_fixture.mjs';
 
 const [approved, separatelyApproved] = approvals;
 const workerEntry = new URL('./sqlite_claim_worker.mjs', import.meta.url);
@@ -135,4 +143,59 @@ test('divergent or invalid trusted history cannot open the recovery path', t => 
   );
   using db = openCheckedStore(state.path, [approved]);
   assert.deepEqual(readClaims(db), [approved]);
+});
+
+test('a frozen recovery checkpoint detects missing claims and rejects an older recovery epoch', async t => {
+  const state = fixture(t);
+  const restoredPath = state.inDirectory('backup-with-prefix.db');
+  const fullHistory = [approved, separatelyApproved];
+  {
+    using source = openCheckedStore(state.path, []);
+    assert.equal(insertClaim(source, approved), 'claimed');
+    await backup(source, restoredPath);
+    assert.equal(insertClaim(source, separatelyApproved), 'claimed');
+    assert.deepEqual(readClaims(source), fullHistory);
+  }
+
+  // Two separate temp roots model the database restore and the coordinator.
+  // The issuer's observation of both claims is supplied by the test.
+  const tempRoot = realpathSync(tmpdir());
+  const control = mkdtempDisposableSync(join(tempRoot, 'nc-claim-checkpoint-'));
+  assert.equal(dirname(realpathSync(control.path)), tempRoot);
+  t.after(() => control.remove());
+  const checkpointPath = join(control.path, 'checkpoint.json');
+  const olderCheckpointPath = join(control.path, 'older-checkpoint.json');
+  const wrongScopePath = join(control.path, 'other-scope.json');
+  const recovery = { scope: 'fixture-testnet-claims', epoch: 'fixture-recovery-2' };
+  const writeCheckpoint = (path, epochAndScope, history) => {
+    writeFileSync(path, JSON.stringify(recoveryCheckpoint(epochAndScope, history)), { flag: 'wx' });
+  };
+  writeCheckpoint(checkpointPath, recovery, fullHistory);
+  writeCheckpoint(olderCheckpointPath, { ...recovery, epoch: 'fixture-recovery-1' }, [approved]);
+  writeCheckpoint(wrongScopePath, { ...recovery, scope: 'other-fixture-claims' }, fullHistory);
+
+  assert.throws(
+    () => openRecoveredStore(restoredPath, fullHistory, join(control.path, 'missing.json'), recovery),
+    { code: 'ENOENT' },
+  );
+  for (const [history, checkpoint] of [
+    [[approved], checkpointPath],
+    [[separatelyApproved], checkpointPath],
+    [[separatelyApproved, approved], checkpointPath],
+    [[approved], olderCheckpointPath],
+    [fullHistory, wrongScopePath],
+  ]) {
+    assert.throws(
+      () => openRecoveredStore(restoredPath, history, checkpoint, recovery),
+      /checkpoint_mismatch/,
+    );
+  }
+  {
+    using unchanged = openCheckedStore(restoredPath, [approved]);
+    assert.deepEqual(readClaims(unchanged), [approved]);
+  }
+  using restored = openRecoveredStore(restoredPath, fullHistory, checkpointPath, recovery);
+  assert.deepEqual(readClaims(restored), fullHistory);
+  assert.equal(insertClaim(restored, approved), 'already_claimed');
+  assert.equal(insertClaim(restored, separatelyApproved), 'already_claimed');
 });
