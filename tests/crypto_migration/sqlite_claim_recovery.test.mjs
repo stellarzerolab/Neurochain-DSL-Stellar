@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import { fork } from 'node:child_process';
+import { mkdtempDisposableSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { backup } from 'node:sqlite';
+import { test } from 'node:test';
+import { approvals, createStore, insertClaim, openCheckedStore, readClaims } from './sqlite_claim_fixture.mjs';
+
+const [approved, separatelyApproved] = approvals;
+const workerEntry = new URL('./sqlite_claim_worker.mjs', import.meta.url);
+
+function fixture(t) {
+  const tempRoot = realpathSync(tmpdir());
+  const directory = mkdtempDisposableSync(join(tempRoot, 'nc-claim-recovery-'));
+  assert.equal(dirname(realpathSync(directory.path)), tempRoot);
+  const path = join(directory.path, 'claims.db');
+  const workers = [];
+  t.after(async () => {
+    await Promise.all(workers.map(worker => worker.stop()));
+    directory.remove();
+  });
+  createStore(path);
+  return { path, inDirectory: name => join(directory.path, name), workers };
+}
+
+function requestWorker(child, message) {
+  return new Promise((resolve, reject) => {
+    const onMessage = response => {
+      cleanup();
+      resolve(response);
+    };
+    const onExit = (code, signal) => {
+      cleanup();
+      reject(new Error(`Claim worker stopped before replying (${code ?? signal})`));
+    };
+    const cleanup = () => {
+      child.off('message', onMessage);
+      child.off('exit', onExit);
+    };
+    child.once('message', onMessage);
+    child.once('exit', onExit);
+    child.send(message, error => {
+      if (error) {
+        cleanup();
+        reject(error);
+      }
+    });
+  });
+}
+
+async function workerFor(state) {
+  const child = fork(workerEntry, { execArgv: [] });
+  const exited = new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('exit', (code, signal) => resolve({ code, signal }));
+  });
+  const worker = {
+    claim: (request, stopBeforeCommit = false) => requestWorker(child, { request, stopBeforeCommit }),
+    async stop() {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      return exited;
+    },
+  };
+  state.workers.push(worker);
+  assert.deepEqual(await requestWorker(child, { path: state.path, trustedHistory: [] }), { phase: 'ready' });
+  return worker;
+}
+
+test('only one of two SQLite processes can commit a claim', { timeout: 15000 }, async t => {
+  const state = fixture(t);
+  const workers = await Promise.all([workerFor(state), workerFor(state)]);
+  const attempts = await Promise.all(workers.map(worker => worker.claim(approved)));
+  assert.deepEqual(attempts.map(attempt => attempt.result).sort(), ['already_claimed', 'claimed']);
+  assert.ok(attempts.every(attempt => attempt.phase === 'committed'));
+  using db = openCheckedStore(state.path, [approved]);
+  assert.deepEqual(readClaims(db), [approved]);
+});
+
+test('a process crash before commit leaves the approval available', { timeout: 15000 }, async t => {
+  const state = fixture(t);
+  const worker = await workerFor(state);
+  assert.deepEqual(await worker.claim(approved, true), { phase: 'staged', result: 'claimed' });
+  assert.equal((await worker.stop()).signal, 'SIGKILL');
+  using db = openCheckedStore(state.path, []);
+  assert.deepEqual(readClaims(db), []);
+  assert.equal(insertClaim(db, approved), 'claimed');
+});
+
+test('a committed claim survives a process crash without a clean close', { timeout: 15000 }, async t => {
+  const state = fixture(t);
+  const worker = await workerFor(state);
+  assert.deepEqual(await worker.claim(approved), { phase: 'committed', result: 'claimed' });
+  assert.equal((await worker.stop()).signal, 'SIGKILL');
+  using db = openCheckedStore(state.path, [approved]);
+  assert.equal(insertClaim(db, approved), 'already_claimed');
+});
+
+test('an older backup stays closed until missing claims are restored from trusted history', async t => {
+  const state = fixture(t);
+  const restoredPath = state.inDirectory('older-backup.db');
+  {
+    using backupSource = openCheckedStore(state.path, []);
+    await backup(backupSource, restoredPath);
+  }
+
+  const worker = await workerFor(state);
+  assert.deepEqual(await worker.claim(approved), { phase: 'committed', result: 'claimed' });
+  assert.equal((await worker.stop()).signal, 'SIGKILL');
+
+  // The test operator constructs this verified history from the observed
+  // durable claim. A restored copy cannot produce its own recovery evidence.
+  const trustedHistory = [approved];
+  assert.throws(() => openCheckedStore(restoredPath), /history_required/);
+  assert.throws(() => openCheckedStore(restoredPath, trustedHistory), /reconciliation_required/);
+  {
+    using restored = openCheckedStore(restoredPath, trustedHistory, { reconcile: true });
+    assert.deepEqual(readClaims(restored), trustedHistory);
+  }
+  using reopened = openCheckedStore(restoredPath, trustedHistory);
+  assert.equal(insertClaim(reopened, approved), 'already_claimed');
+  assert.equal(insertClaim(reopened, separatelyApproved), 'claimed');
+});
+
+test('divergent or invalid trusted history cannot open the recovery path', t => {
+  const state = fixture(t);
+  {
+    using db = openCheckedStore(state.path, []);
+    assert.equal(insertClaim(db, approved), 'claimed');
+  }
+  assert.throws(() => openCheckedStore(state.path, [separatelyApproved], { reconcile: true }), /history_diverged/);
+  assert.throws(
+    () => openCheckedStore(state.path, [approved, separatelyApproved, approved], { reconcile: true }),
+    /history_invalid/,
+  );
+  using db = openCheckedStore(state.path, [approved]);
+  assert.deepEqual(readClaims(db), [approved]);
+});

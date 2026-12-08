@@ -1,0 +1,73 @@
+import { statSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { isDeepStrictEqual } from 'node:util';
+
+const transferDigest = 'a008efa4f3ecbdf88b9bcc3ed4c7672994136f16074e8fddd6bb8192ea7970cd';
+
+export const approvals = ['fixture-operation-1', 'fixture-operation-2'].map(operationId =>
+  Object.freeze({ operationId, network: 'fixture-testnet', actionPlanHash: transferDigest }),
+);
+
+function connect(path) {
+  const db = new DatabaseSync(path, { timeout: 5000 });
+  db.exec('PRAGMA synchronous = FULL');
+  return db;
+}
+
+export function createStore(path) {
+  const db = connect(path);
+  try {
+    db.exec(`
+      CREATE TABLE claims (
+        ordinal INTEGER PRIMARY KEY,
+        operationId TEXT NOT NULL UNIQUE,
+        network TEXT NOT NULL,
+        actionPlanHash TEXT NOT NULL
+      ) STRICT
+    `);
+  } finally {
+    db.close();
+  }
+}
+
+export function readClaims(db) {
+  return db.prepare('SELECT operationId, network, actionPlanHash FROM claims ORDER BY ordinal')
+    .all().map(row => ({ ...row }));
+}
+
+export function insertClaim(db, request) {
+  const approval = approvals.find(record => isDeepStrictEqual(record, request));
+  if (!approval) return 'approval_missing';
+  const result = db.prepare(`
+    INSERT INTO claims (operationId, network, actionPlanHash)
+    VALUES (?, ?, ?)
+    ON CONFLICT(operationId) DO NOTHING
+  `).run(approval.operationId, approval.network, approval.actionPlanHash);
+  return result.changes === 1 ? 'claimed' : 'already_claimed';
+}
+
+// trustedHistory is a complete, independently confirmed input in this fixture.
+// Neither the restored database nor an absent outcome can establish that input.
+export function openCheckedStore(path, trustedHistory, { reconcile = false } = {}) {
+  if (!Array.isArray(trustedHistory)) throw new Error('history_required');
+  if (!statSync(path).isFile()) throw new Error('store_missing');
+  const db = connect(path);
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    const stored = readClaims(db);
+    if (!isDeepStrictEqual(stored, trustedHistory.slice(0, stored.length))) {
+      throw new Error('history_diverged');
+    }
+    if (stored.length < trustedHistory.length) {
+      if (!reconcile) throw new Error('reconciliation_required');
+      for (const claim of trustedHistory.slice(stored.length)) {
+        if (insertClaim(db, claim) !== 'claimed') throw new Error('history_invalid');
+      }
+    }
+    db.exec('COMMIT');
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}

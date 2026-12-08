@@ -87,4 +87,29 @@ routing, and same-instance consumption. Migration still needs authoritative
 history, a durable atomic claim store, and evidence for the cutover steps above.
 Production state migration, execution, and deployment require separate approval.
 
+### SQLite recovery pilot
+
+Run the one-host storage test with Node.js 24.19+ on the Node 24 line.
+
+```powershell
+node --test tests/crypto_migration/sqlite_claim_recovery.test.mjs
+```
+
+The test uses the built-in SQLite module and temporary local databases. Two
+processes share one store with a unique constraint on the approved operation
+ID. The test stops a child with an open transaction and again after commit.
+Only the committed claim survives. A separate test restores a backup taken
+before the claim and keeps it closed until the missing claim is reconciled
+from an independently supplied and complete history fixture. A divergent
+history or a partially failed import leaves the store closed.
+
+The pilot models the recovery input supplied by a trusted operator.
+Production needs an authoritative claim history outside the backup's
+rollback boundary. The database cannot detect a stale restore on its own.
+The execution gate also needs a separate way to establish the outcome of an
+attempt whose response was lost. Keep the claim in place and the operation
+closed pending reconciliation. The pilot exercises process termination with
+SQLite durability enabled. Host power loss and a real restore procedure
+remain outside the test evidence.
+
 [Stellar contract state archival](https://developers.stellar.org/docs/learn/fundamentals/contract-development/storage/state-archival)
