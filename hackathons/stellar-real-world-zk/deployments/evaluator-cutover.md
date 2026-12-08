@@ -70,9 +70,21 @@ the current verifier policy.
 | A legacy selector or retired image is submitted to the active verifier | Verification fails before capability access. |
 | A proof verifies read-only, needs approval, or is blocked | It creates no execution capability and makes no execution claim. |
 
-This is the rollout design and acceptance matrix. The existing offline tests
-verify fixture bindings, verifier routing, and same-instance consume behavior.
-They provide inputs for the next offline gate test. Production state
-migration, execution, and deployment require separate approval.
+## Offline evidence
+
+Run the local operation claim tests from the repository root.
+
+```powershell
+cargo test --offline --locked --release --manifest-path hackathons/stellar-real-world-zk/soroban/Cargo.toml --test evaluator_cutover
+```
+
+The test uses the archived and current approved journals with one trusted
+approval fixture. It checks claim preservation when the active image changes,
+two concurrent attempts, fail-closed history and approval lookups, exact
+request binding, and separately approved repeats. The store is in memory.
+`groth16_proof` separately covers current cryptographic verification, selector
+routing, and same-instance consumption. Migration still needs authoritative
+history, a durable atomic claim store, and evidence for the cutover steps above.
+Production state migration, execution, and deployment require separate approval.
 
 [Stellar contract state archival](https://developers.stellar.org/docs/learn/fundamentals/contract-development/storage/state-archival)
