@@ -10,6 +10,8 @@ receipts are preserved under `fixtures/2026-07-02/` with selector
 The following command documents the historical deployment procedure.
 The script's WASM pins must be reviewed and updated before deploying the
 current fixtures. It rejects a fixture/selector mismatch before network use.
+The [evaluator cutover](evaluator-cutover.md) defines the replay and
+history checks required before a rollout.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File `
