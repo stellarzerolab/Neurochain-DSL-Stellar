@@ -106,10 +106,13 @@ preserved with the July 2026 testnet record.
 
 Before a network rollout, establish the cutover for previously consumed
 actions. The nullifier includes the evaluator image ID, so a new image can
-produce a different nullifier for the same action. The local tests cover
-one configured image and router at a time. A deployment needs evidence
-that the legacy route is disabled and the cutover prevents replay across
-images. Groth16 still relies on BN254 pairings.
+produce a different nullifier for the same operation. The
+[evaluator cutover design](../hackathons/stellar-real-world-zk/deployments/evaluator-cutover.md)
+requires a shared one-time operation claim at the separate capability gate,
+retirement of legacy eligibility, and reconciliation of prior operations
+before the new execution path opens. The local tests cover replay within a
+configured contract and compare public bindings across evaluator versions.
+Groth16 still relies on BN254 pairings.
 
 The read-only `/api/stellar/zk-attestation/view` endpoint validates only the
 public artifact bindings: canonical ActionPlan hash, journal digest, evaluator
