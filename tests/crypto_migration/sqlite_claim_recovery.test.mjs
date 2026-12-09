@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempDisposableSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync, existsSync, mkdtempDisposableSync, readFileSync, realpathSync, renameSync, writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
@@ -62,7 +64,9 @@ function requestWorker(child, message) {
   });
 }
 
-async function workerFor(state, { path = state.path, trustedHistory = [], simulatedEndpoint } = {}) {
+async function workerFor(state, {
+  path = state.path, trustedHistory = [], simulatedEndpoint, requireStandbyAck = false,
+} = {}) {
   const child = fork(workerEntry, { execArgv: [] });
   const exited = new Promise((resolve, reject) => {
     child.once('error', reject);
@@ -70,13 +74,17 @@ async function workerFor(state, { path = state.path, trustedHistory = [], simula
   });
   const worker = {
     claim: (request, stopBeforeCommit = false) => requestWorker(child, { request, stopBeforeCommit }),
+    confirmStandby: standbyAck => requestWorker(child, { standbyAck }),
     async stop() {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
       return exited;
     },
   };
   state.workers.push(worker);
-  assert.deepEqual(await requestWorker(child, { path, trustedHistory, simulatedEndpoint }), { phase: 'ready' });
+  assert.deepEqual(
+    await requestWorker(child, { path, trustedHistory, simulatedEndpoint, requireStandbyAck }),
+    { phase: 'ready' },
+  );
   return worker;
 }
 
@@ -329,3 +337,78 @@ test('a lost response can be reconciled after recovery without another dispatch'
     });
   }
 });
+
+test('a confirmed standby alone denies a second dispatch after primary loss', {
+  timeout: 15000,
+}, async t => {
+  const primary = fixture(t);
+  const standby = fixture(t);
+  const simulatedEndpoint = {
+    attemptsPath: standby.inDirectory('attempts.ndjson'),
+    responsePath: primary.inDirectory('response.json'),
+  };
+  const worker = await workerFor(primary, { simulatedEndpoint, requireStandbyAck: true });
+  assert.deepEqual(await worker.claim(approved), { phase: 'awaiting_standby', attempt: approved });
+  assert.equal(existsSync(simulatedEndpoint.attemptsPath), false);
+
+  // The coordinator models synchronous replication with an independent
+  // commit. A local primary commit alone does not release the call.
+  {
+    using replica = openCheckedStore(standby.path, []);
+    assert.equal(insertClaim(replica, approved), 'claimed');
+  }
+  let committedOnStandby;
+  {
+    using replica = openCheckedStore(standby.path, [approved]);
+    committedOnStandby = readClaim(replica, approved.operationId);
+  }
+  assert.deepEqual(
+    await worker.confirmStandby(committedOnStandby),
+    { phase: 'before_response_record', result: 'claimed' },
+  );
+  assert.equal((await worker.stop()).signal, 'SIGKILL');
+  renameSync(primary.path, primary.inDirectory('retired-primary.db'));
+  assert.equal(existsSync(primary.path), false);
+  assert.equal(existsSync(simulatedEndpoint.responsePath), false);
+
+  const restarted = await workerFor(standby, { trustedHistory: [committedOnStandby], simulatedEndpoint });
+  assert.deepEqual(await restarted.claim(approved), { phase: 'committed', result: 'already_claimed' });
+  await restarted.stop();
+  assert.equal(existsSync(primary.path), false);
+  assert.equal(existsSync(simulatedEndpoint.responsePath), false);
+  assert.equal(readFileSync(simulatedEndpoint.attemptsPath, 'utf8'), JSON.stringify(approved) + '\n');
+  using replica = openCheckedStore(standby.path, [approved]);
+  assert.equal(readOutcome(replica, approved.operationId), 'outcome_unknown');
+});
+
+for (const { name, standbyClaim, promotionError } of [
+  { name: 'missing standby claim', standbyClaim: null, promotionError: /reconciliation_required/ },
+  { name: 'different standby claim', standbyClaim: separatelyApproved, promotionError: /history_diverged/ },
+]) {
+  test(`${name} leaves dispatch and failover closed`, { timeout: 15000 }, async t => {
+    const primary = fixture(t);
+    const standby = fixture(t);
+    const simulatedEndpoint = {
+      attemptsPath: standby.inDirectory('attempts.ndjson'),
+      responsePath: primary.inDirectory('response.json'),
+    };
+    const worker = await workerFor(primary, { simulatedEndpoint, requireStandbyAck: true });
+    assert.deepEqual(await worker.claim(approved), { phase: 'awaiting_standby', attempt: approved });
+    let acknowledgement = null;
+    if (standbyClaim) {
+      using replica = openCheckedStore(standby.path, []);
+      assert.equal(insertClaim(replica, standbyClaim), 'claimed');
+      acknowledgement = readClaim(replica, standbyClaim.operationId);
+    }
+    assert.deepEqual(await worker.confirmStandby(acknowledgement), { phase: 'standby_unconfirmed' });
+    await worker.stop();
+    renameSync(primary.path, primary.inDirectory('retired-primary.db'));
+
+    assert.throws(() => openCheckedStore(standby.path, [approved]), promotionError);
+    const expected = standbyClaim ? [standbyClaim] : [];
+    using replica = openCheckedStore(standby.path, expected);
+    assert.deepEqual(readClaims(replica), expected);
+    assert.equal(existsSync(simulatedEndpoint.attemptsPath), false);
+    assert.equal(existsSync(simulatedEndpoint.responsePath), false);
+  });
+}

@@ -170,4 +170,46 @@ Each case retains the claim and the simulated receiver records one call.
 A production claim authority and a live read-only source need separate
 validation.
 
+### Offline standby failover
+
+The failover test models a synchronous commit with two separate SQLite
+databases. The worker waits for the standby's exact claim before recording
+the simulated call. The test stops that worker before the response is
+recorded and moves the primary database out of the active path. A worker
+started against the standby returns `already_claimed`. The call log still
+contains one entry and the outcome remains `outcome_unknown`.
+
+A missing or mismatched standby claim leaves the call log empty and prevents
+promotion against the expected history. These fast tests use an explicit
+local acknowledgement to model replication.
+
+```powershell
+node --test --test-name-pattern standby tests/crypto_migration/sqlite_claim_recovery.test.mjs
+```
+
+The PostgreSQL 16 smoke test uses real streaming WAL replication and
+`remote_apply`. It waits for the synchronous standby, confirms the exact
+claim there, and records one simulated call. It stops the primary immediately,
+moves the primary data out of the active path, and promotes the standby.
+The same claim command on the promoted standby returns `already_claimed`.
+The transaction hash survives and the outcome remains `outcome_unknown`.
+
+Run from the repository root with the pinned image already present in WSL
+Docker, and the same installed Stellar SDK as the Node tests. The container
+uses only Unix sockets and temporary storage. The invocation does not pull
+an image or expose a port.
+
+```powershell
+$hash = node --input-type=module -e "import { approvals } from './tests/crypto_migration/sqlite_claim_fixture.mjs'; console.log(approvals[0].transactionId)"
+if ($LASTEXITCODE -ne 0 -or $hash -notmatch '^[0-9a-f]{64}$') { throw 'Invalid fixture hash' }
+$image = 'stellar/quickstart@sha256:3b98cc624a235215bbb2dedd18bd3ec3a498053b6b6533533b6a0d94354a7885'
+Get-Content -Raw -LiteralPath 'tests/crypto_migration/postgres_claim_failover.sh' |
+  wsl.exe --exec docker run -i --pull=never --rm --network none --read-only --user postgres --tmpfs /tmp:rw,nosuid,nodev,size=512m --env "NC_TEST_TX_HASH=$hash" --entrypoint /bin/bash $image -c 'set -o pipefail; export PATH=/usr/lib/postgresql/16/bin:$PATH; sed "s/[[:cntrl:]]$//" | timeout 75s bash -se'
+if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL failover smoke failed' }
+```
+
+The database processes share one test host. The fixture stops the old
+primary before promotion. Independent failure domains, production fencing,
+and operator-led recovery remain separate acceptance checks.
+
 [Stellar contract state archival](https://developers.stellar.org/docs/learn/fundamentals/contract-development/storage/state-archival)
