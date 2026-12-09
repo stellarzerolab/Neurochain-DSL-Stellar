@@ -87,4 +87,129 @@ routing, and same-instance consumption. Migration still needs authoritative
 history, a durable atomic claim store, and evidence for the cutover steps above.
 Production state migration, execution, and deployment require separate approval.
 
+### SQLite recovery pilot
+
+Run the one-host storage test with Node.js 24.19+ on the Node 24 line.
+
+```powershell
+node --test tests/crypto_migration/sqlite_claim_recovery.test.mjs
+```
+
+The test uses the built-in SQLite module and temporary local databases. Two
+processes share one store with a unique constraint on the approved operation
+ID. The test stops a child with an open transaction and again after commit.
+Only the committed claim survives. A separate test restores a backup taken
+before the claim and keeps it closed until the missing claim is reconciled
+from an independently supplied and complete history fixture. A divergent
+history or a partially failed import leaves the store closed.
+
+The pilot models the recovery input supplied by a trusted operator.
+Production needs an authoritative claim history outside the backup's
+rollback boundary. The database cannot detect a stale restore on its own.
+The checkpoint test models a recovery coordinator that freezes the scope,
+pins the current recovery epoch, and retains an ordered claim count and
+SHA-256 digest of the history outside the restored database. Missing or
+reordered claims and checkpoints for an older epoch or another scope keep
+the database closed. Only matching evidence can start reconciliation.
+
+The digest checks equality with the expected history. Production still has
+to establish the issuer's authority, the latest epoch, and the checkpoint's
+durable coverage of every claim that could have reached execution. Keep
+both source and restored execution gates closed if any of these are
+uncertain. The separate directories in this test model the trust boundary.
+
+The lost-response test commits a claim, records a simulated call in a
+separate append-only test file, and terminates the worker before it records
+the response. It uses the surviving original database as the fixture for
+authoritative claim history. The old copy rejects incomplete history.
+After recovery and worker restart, the same approval returns
+`already_claimed` and the simulated endpoint still has exactly one attempt.
+The endpoint records every attempt and performs no deduplication.
+
+The same test reopens the recovered copy with each simulated status. A
+single final result resolves `outcome_unknown` to `succeeded` or `failed`
+when the transaction identifier, network, operation, and ActionPlan digest
+match the reserved attempt. Missing, mismatched, non-final, and conflicting
+results keep the outcome unknown. Every case retains the claim and leaves
+the recorded call count at one, even after restart. A later attempt after
+failure requires a new approval.
+
+The SQLite pilot exercises process termination with SQLite durability enabled.
+Host power loss and a real restore procedure remain outside the test evidence.
+
+### Single native XLM payment status
+
+Both offline tests use the same unsigned 5 XLM fixture and compute its
+Stellar transaction hash. The SQLite test binds that hash to the operation,
+network, and approved ActionPlan before the simulated call. The recovery
+checkpoint includes the hash. Restoring an older copy preserves the binding
+from the surviving claim history. Status evidence alone cannot create a
+claim, and a different hash under the same approval is rejected.
+
+For this one payment path, use an operator-controlled or explicitly trusted
+read-only RPC source. Check the expected passphrase with
+[`getNetwork`](https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getNetwork)
+on the configured source. Use
+[`getTransaction`](https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getTransaction)
+with the stored hash. Only an included transaction with the matching hash,
+decoded envelope, and consistent payment result resolves the outcome in
+this reference. Fee-bump envelopes and other transaction forms remain
+outside its scope. `NOT_FOUND`, including expired RPC retention, errors,
+or inconsistent evidence leave the claim reserved and the outcome unknown.
+The result relies on the configured source's integrity and retention.
+
+```powershell
+node --test tests/crypto_migration/stellar_payment_approval.test.mjs tests/crypto_migration/sqlite_claim_recovery.test.mjs
+```
+
+The tests use the installed facilitator SDK to construct unsigned XDR
+locally and decode simulated RPC results. The recovery test checks that
+matching success and failure can resolve the stored attempt after a
+restart. Missing or mismatched evidence leaves the outcome unknown.
+Each case retains the claim and the simulated receiver records one call.
+A production claim authority and a live read-only source need separate
+validation.
+
+### Offline standby failover
+
+The failover test models a synchronous commit with two separate SQLite
+databases. The worker waits for the standby's exact claim before recording
+the simulated call. The test stops that worker before the response is
+recorded and moves the primary database out of the active path. A worker
+started against the standby returns `already_claimed`. The call log still
+contains one entry and the outcome remains `outcome_unknown`.
+
+A missing or mismatched standby claim leaves the call log empty and prevents
+promotion against the expected history. These fast tests use an explicit
+local acknowledgement to model replication.
+
+```powershell
+node --test --test-name-pattern standby tests/crypto_migration/sqlite_claim_recovery.test.mjs
+```
+
+The PostgreSQL 16 smoke test uses real streaming WAL replication and
+`remote_apply`. It waits for the synchronous standby, confirms the exact
+claim there, and records one simulated call. It stops the primary immediately,
+moves the primary data out of the active path, and promotes the standby.
+The same claim command on the promoted standby returns `already_claimed`.
+The transaction hash survives and the outcome remains `outcome_unknown`.
+
+Run from the repository root with the pinned image already present in WSL
+Docker, and the same installed Stellar SDK as the Node tests. The container
+uses only Unix sockets and temporary storage. The invocation does not pull
+an image or expose a port.
+
+```powershell
+$hash = node --input-type=module -e "import { approvals } from './tests/crypto_migration/sqlite_claim_fixture.mjs'; console.log(approvals[0].transactionId)"
+if ($LASTEXITCODE -ne 0 -or $hash -notmatch '^[0-9a-f]{64}$') { throw 'Invalid fixture hash' }
+$image = 'stellar/quickstart@sha256:3b98cc624a235215bbb2dedd18bd3ec3a498053b6b6533533b6a0d94354a7885'
+Get-Content -Raw -LiteralPath 'tests/crypto_migration/postgres_claim_failover.sh' |
+  wsl.exe --exec docker run -i --pull=never --rm --network none --read-only --user postgres --tmpfs /tmp:rw,nosuid,nodev,size=512m --env "NC_TEST_TX_HASH=$hash" --entrypoint /bin/bash $image -c 'set -o pipefail; export PATH=/usr/lib/postgresql/16/bin:$PATH; sed "s/[[:cntrl:]]$//" | timeout 75s bash -se'
+if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL failover smoke failed' }
+```
+
+The database processes share one test host. The fixture stops the old
+primary before promotion. Independent failure domains, production fencing,
+and operator-led recovery remain separate acceptance checks.
+
 [Stellar contract state archival](https://developers.stellar.org/docs/learn/fundamentals/contract-development/storage/state-archival)
