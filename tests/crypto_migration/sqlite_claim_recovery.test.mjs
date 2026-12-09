@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
-import { mkdtempDisposableSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempDisposableSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { backup } from 'node:sqlite';
+import { backup, DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import {
   approvals,
@@ -57,7 +57,7 @@ function requestWorker(child, message) {
   });
 }
 
-async function workerFor(state) {
+async function workerFor(state, { path = state.path, trustedHistory = [], simulatedEndpoint } = {}) {
   const child = fork(workerEntry, { execArgv: [] });
   const exited = new Promise((resolve, reject) => {
     child.once('error', reject);
@@ -71,7 +71,7 @@ async function workerFor(state) {
     },
   };
   state.workers.push(worker);
-  assert.deepEqual(await requestWorker(child, { path: state.path, trustedHistory: [] }), { phase: 'ready' });
+  assert.deepEqual(await requestWorker(child, { path, trustedHistory, simulatedEndpoint }), { phase: 'ready' });
   return worker;
 }
 
@@ -198,4 +198,57 @@ test('a frozen recovery checkpoint detects missing claims and rejects an older r
   assert.deepEqual(readClaims(restored), fullHistory);
   assert.equal(insertClaim(restored, approved), 'already_claimed');
   assert.equal(insertClaim(restored, separatelyApproved), 'already_claimed');
+});
+
+test('a dispatched operation stays reserved when its response is lost and an old backup is restored', {
+  timeout: 15000,
+}, async t => {
+  const state = fixture(t);
+  const restoredPath = state.inDirectory('backup-before-dispatch.db');
+  const tempRoot = realpathSync(tmpdir());
+  const endpoint = mkdtempDisposableSync(join(tempRoot, 'nc-claim-endpoint-'));
+  assert.equal(dirname(realpathSync(endpoint.path)), tempRoot);
+  t.after(() => endpoint.remove());
+  const checkpointPath = join(endpoint.path, 'checkpoint.json');
+  const simulatedEndpoint = {
+    attemptsPath: join(endpoint.path, 'attempts.ndjson'),
+    responsePath: state.inDirectory('response.json'),
+  };
+  const recovery = { scope: 'fixture-testnet-claims', epoch: 'fixture-lost-response-recovery' };
+  {
+    using source = openCheckedStore(state.path, []);
+    await backup(source, restoredPath);
+  }
+  {
+    using olderCopy = openCheckedStore(restoredPath, []);
+    assert.deepEqual(readClaims(olderCopy), []);
+  }
+
+  const worker = await workerFor(state, { simulatedEndpoint });
+  assert.deepEqual(await worker.claim(approved), { phase: 'before_response_record', result: 'claimed' });
+  assert.equal(existsSync(simulatedEndpoint.responsePath), false);
+  assert.equal((await worker.stop()).signal, 'SIGKILL');
+
+  // Read frozen claim history from the surviving authority, outside the
+  // restored copy. The endpoint log is only a witness of the simulated call.
+  let trustedHistory;
+  {
+    using authority = new DatabaseSync(state.path, { readOnly: true });
+    trustedHistory = readClaims(authority);
+  }
+  assert.deepEqual(trustedHistory, [approved]);
+  const originalAttempts = readFileSync(simulatedEndpoint.attemptsPath, 'utf8');
+  assert.equal(originalAttempts, JSON.stringify(approved) + '\n');
+  assert.equal(existsSync(simulatedEndpoint.responsePath), false);
+  writeFileSync(checkpointPath, JSON.stringify(recoveryCheckpoint(recovery, trustedHistory)), { flag: 'wx' });
+  assert.throws(() => openRecoveredStore(restoredPath, [], checkpointPath, recovery), /checkpoint_mismatch/);
+  {
+    using restored = openRecoveredStore(restoredPath, trustedHistory, checkpointPath, recovery);
+    assert.deepEqual(readClaims(restored), [approved]);
+  }
+
+  const restarted = await workerFor(state, { path: restoredPath, trustedHistory, simulatedEndpoint });
+  assert.deepEqual(await restarted.claim(approved), { phase: 'committed', result: 'already_claimed' });
+  assert.equal(readFileSync(simulatedEndpoint.attemptsPath, 'utf8'), originalAttempts);
+  assert.equal(existsSync(simulatedEndpoint.responsePath), false);
 });

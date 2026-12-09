@@ -118,6 +118,14 @@ durable coverage of every claim that could have reached execution. Keep
 both source and restored execution gates closed if any of these are
 uncertain. The separate directories in this test model the trust boundary.
 
+The lost-response test commits a claim, records a simulated call in a
+separate append-only test file, and terminates the worker before it records
+the response. It uses the surviving original database as the fixture for
+authoritative claim history. The old copy rejects incomplete history.
+After recovery and worker restart, the same approval returns
+`already_claimed` and the simulated endpoint still has exactly one attempt.
+The endpoint records every attempt and performs no deduplication.
+
 The execution gate also needs a separate way to establish the outcome of an
 attempt whose response was lost. Keep the claim in place and the operation
 closed pending reconciliation. The pilot exercises process termination with
