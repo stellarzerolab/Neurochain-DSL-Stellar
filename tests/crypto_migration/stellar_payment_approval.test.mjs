@@ -1,19 +1,21 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
 
-const require = createRequire(new URL('../../services/x402-stellar-facilitator/package.json', import.meta.url));
-const { Account, Asset, Networks, Operation, TransactionBuilder, xdr } = require('@stellar/stellar-sdk');
-
-// Public destinations already used by the payment example and ZK fixture.
-const recipient = 'GBSBBQGSMZEZJLPCQZFIDSEUSUEZVKP3KHS3JKV27BSWWTUL35VEL72P';
-const source = 'GCAL4PIFKWOIFO6YT4T7TSSES7SJCWV7HN7XAUTNFFSGQK74RFUSAJBX';
-const actionPlan = {
-  schema_version: 1,
-  actions: [{ kind: 'stellar_payment', to: recipient, amount: '5', asset_code: 'XLM' }],
-};
+import {
+  actionPlan,
+  buildUnsigned,
+  candidate,
+  Networks,
+  paymentHash,
+  paymentOutcome,
+  paymentResultXdr,
+  recipient,
+  source,
+  TransactionBuilder,
+  xdr,
+} from './stellar_payment_fixture.mjs';
 
 const approvalTime = 100;
 const currentPolicy = {
@@ -22,47 +24,6 @@ const currentPolicy = {
     ['ml-dsa-65', ['ml-dsa-65']],
     ['hybrid', ['ed25519', 'ml-dsa-65']],
   ]),
-};
-
-function buildUnsigned({ amount = '5', destination = recipient, account = source, fee = '100' } = {}) {
-  return new TransactionBuilder(new Account(account, '1'), {
-    fee,
-    networkPassphrase: Networks.TESTNET,
-  })
-    .addOperation(Operation.payment({ destination, asset: Asset.native(), amount }))
-    .setTimebounds(0, 200)
-    .build()
-    .toXDR();
-}
-
-function paymentHash(plan, envelopeBase64, network) {
-  let envelope;
-  try {
-    envelope = xdr.TransactionEnvelope.fromXDR(envelopeBase64, 'base64');
-  } catch {
-    return null;
-  }
-  if (envelope.switch() !== xdr.EnvelopeType.envelopeTypeTx() ||
-      envelope.toXDR('base64') !== envelopeBase64) return null;
-  const transaction = TransactionBuilder.fromXDR(envelope, network);
-  const [action] = plan.actions;
-  const [operation] = transaction.operations;
-  // This fixture only reviews the native-XLM single-payment shape.
-  if (transaction.signatures.length !== 0 || transaction.source !== source ||
-      plan.actions.length !== 1 || action.kind !== 'stellar_payment' ||
-      action.asset_code !== 'XLM' || action.asset_issuer !== undefined ||
-      transaction.operations.length !== 1 || operation.type !== 'payment' ||
-      operation.source !== undefined || !operation.asset.isNative() ||
-      operation.destination !== action.to || operation.amount !== '5.0000000' ||
-      action.amount !== '5') return null;
-  return transaction.hash().toString('hex');
-}
-
-const candidate = {
-  plan: actionPlan,
-  envelope: buildUnsigned(),
-  network: Networks.TESTNET,
-  profile: 'ml-dsa-65',
 };
 
 function newApproval(profile = candidate.profile, policyVersion = currentPolicy.version) {
@@ -165,52 +126,6 @@ test('the hybrid profile requires both trusted verification results', () => {
   assert.equal(review(approval, hybrid, new Set(['ed25519', 'ml-dsa-65']), consumed), true);
 });
 
-// The passphrase and results model reads from an operator-configured RPC.
-// The caller authenticates the source. This test harness has no transport.
-function paymentOutcome(approval, consumed, passphrase, results) {
-  const unknown = 'outcome_unknown';
-  if (!consumed.has(approval.id) || passphrase !== approval.network ||
-      !Array.isArray(results) || results.length !== 1) return unknown;
-  const [record] = results;
-  if (!record || (record.status !== 'SUCCESS' && record.status !== 'FAILED') ||
-      record.txHash !== approval.digest || record.feeBump !== false ||
-      ![record.oldestLedger, record.ledger, record.latestLedger].every(
-        ledger => Number.isInteger(ledger) && ledger > 0 && ledger <= 0xffffffff,
-      ) || record.ledger < record.oldestLedger || record.ledger > record.latestLedger ||
-      typeof record.envelopeXdr !== 'string' || typeof record.resultXdr !== 'string') return unknown;
-
-  try {
-    const envelope = xdr.TransactionEnvelope.fromXDR(record.envelopeXdr, 'base64');
-    const result = xdr.TransactionResult.fromXDR(record.resultXdr, 'base64');
-    if (envelope.switch() !== xdr.EnvelopeType.envelopeTypeTx() ||
-        envelope.toXDR('base64') !== record.envelopeXdr ||
-        result.toXDR('base64') !== record.resultXdr ||
-        TransactionBuilder.fromXDR(envelope, approval.network).hash().toString('hex') !== approval.digest) return unknown;
-
-    const transactionResult = result.result();
-    const expectedCode = record.status === 'SUCCESS' ? 'txSuccess' : 'txFailed';
-    if (transactionResult.switch().name !== expectedCode) return unknown;
-    const operations = transactionResult.results();
-    if (operations.length !== 1 || operations[0].switch().name !== 'opInner' ||
-        operations[0].tr().switch().name !== 'payment') return unknown;
-    const paymentSucceeded = operations[0].tr().paymentResult().switch().name === 'paymentSuccess';
-    if (paymentSucceeded !== (record.status === 'SUCCESS')) return unknown;
-    return paymentSucceeded ? 'succeeded' : 'failed';
-  } catch {
-    return unknown;
-  }
-}
-
-function paymentResultXdr(succeeded) {
-  const result = succeeded ? xdr.PaymentResult.paymentSuccess() : xdr.PaymentResult.paymentUnderfunded();
-  const operation = xdr.OperationResult.opInner(xdr.OperationResultTr.payment(result));
-  return new xdr.TransactionResult({
-    feeCharged: xdr.Int64.fromString('100'),
-    result: succeeded ? xdr.TransactionResultResult.txSuccess([operation]) : xdr.TransactionResultResult.txFailed([operation]),
-    ext: new xdr.TransactionResultExt(0),
-  }).toXDR('base64');
-}
-
 test('the reserved Stellar hash resolves matching ledger evidence without reopening approval', async t => {
   const approval = newApproval();
   const fixture = {
@@ -225,7 +140,7 @@ test('the reserved Stellar hash resolves matching ledger evidence without reopen
   };
   const failure = { ...fixture, status: 'FAILED', resultXdr: paymentResultXdr(false) };
   const methods = new Set(['ml-dsa-65']);
-  assert.equal(paymentOutcome(approval, new Set(), approval.network, [fixture]), 'outcome_unknown');
+  const binding = { network: approval.network, transactionId: approval.digest };
   const cases = [
     { name: 'confirmed success', results: [fixture], expected: 'succeeded' },
     { name: 'confirmed failure', results: [failure], expected: 'failed' },
@@ -244,7 +159,7 @@ test('the reserved Stellar hash resolves matching ledger evidence without reopen
     await t.test(name, () => {
       const consumed = new Set();
       assert.equal(review(approval, candidate, methods, consumed), true);
-      assert.equal(paymentOutcome(approval, consumed, passphrase, results), expected);
+      assert.equal(paymentOutcome(binding, passphrase, results), expected);
       assert.equal(review(approval, candidate, methods, consumed), false);
       assert.deepEqual([...consumed], [approval.id]);
     });

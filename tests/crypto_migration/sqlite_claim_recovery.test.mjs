@@ -11,12 +11,14 @@ import {
   insertClaim,
   openCheckedStore,
   openRecoveredStore,
+  readClaim,
   readClaims,
   readOutcome,
   reconcileOutcome,
+  reconcileStellarOutcome,
   recoveryCheckpoint,
-  simulatedAttempt,
 } from './sqlite_claim_fixture.mjs';
+import { buildUnsigned, candidate, paymentHash, paymentResultXdr } from './stellar_payment_fixture.mjs';
 
 const [approved, separatelyApproved] = approvals;
 const workerEntry = new URL('./sqlite_claim_worker.mjs', import.meta.url);
@@ -218,7 +220,10 @@ test('a lost response can be reconciled after recovery without another dispatch'
     responsePath: state.inDirectory('response.json'),
   };
   const recovery = { scope: 'fixture-testnet-claims', epoch: 'fixture-lost-response-recovery' };
-  const expectedAttempt = simulatedAttempt(approved);
+  const expectedHash = paymentHash(candidate.plan, candidate.envelope, candidate.network);
+  assert.match(expectedHash, /^[0-9a-f]{64}$/);
+  assert.equal(approved.transactionId, expectedHash);
+  assert.notEqual(separatelyApproved.transactionId, expectedHash);
   {
     using source = openCheckedStore(state.path, []);
     await backup(source, restoredPath);
@@ -229,6 +234,9 @@ test('a lost response can be reconciled after recovery without another dispatch'
   }
 
   const worker = await workerFor(state, { simulatedEndpoint });
+  const wrongHash = { ...approved, transactionId: separatelyApproved.transactionId };
+  assert.deepEqual(await worker.claim(wrongHash), { phase: 'committed', result: 'approval_missing' });
+  assert.equal(existsSync(simulatedEndpoint.attemptsPath), false);
   assert.deepEqual(await worker.claim(approved), { phase: 'before_response_record', result: 'claimed' });
   assert.equal(existsSync(simulatedEndpoint.responsePath), false);
   assert.equal((await worker.stop()).signal, 'SIGKILL');
@@ -242,12 +250,28 @@ test('a lost response can be reconciled after recovery without another dispatch'
   }
   assert.deepEqual(trustedHistory, [approved]);
   const originalAttempts = readFileSync(simulatedEndpoint.attemptsPath, 'utf8');
-  assert.equal(originalAttempts, JSON.stringify(expectedAttempt) + '\n');
+  assert.equal(originalAttempts, JSON.stringify(approved) + '\n');
   assert.equal(existsSync(simulatedEndpoint.responsePath), false);
   writeFileSync(checkpointPath, JSON.stringify(recoveryCheckpoint(recovery, trustedHistory)), { flag: 'wx' });
   assert.throws(() => openRecoveredStore(restoredPath, [], checkpointPath, recovery), /checkpoint_mismatch/);
-  const succeeded = { ...expectedAttempt, final: true, outcome: 'succeeded' };
-  const failed = { ...expectedAttempt, final: true, outcome: 'failed' };
+  assert.throws(() => openRecoveredStore(restoredPath, [wrongHash], checkpointPath, recovery), /history_invalid/);
+  const succeeded = { ...approved, final: true, outcome: 'succeeded' };
+  const failed = { ...approved, final: true, outcome: 'failed' };
+  const rpcSuccess = {
+    status: 'SUCCESS',
+    txHash: expectedHash,
+    feeBump: false,
+    oldestLedger: 10,
+    ledger: 11,
+    latestLedger: 12,
+    envelopeXdr: candidate.envelope,
+    resultXdr: paymentResultXdr(true),
+  };
+  {
+    using olderCopy = openCheckedStore(restoredPath, []);
+    assert.equal(reconcileStellarOutcome(olderCopy, approved.operationId, candidate.network, [rpcSuccess]), null);
+    assert.deepEqual(readClaims(olderCopy), []);
+  }
   const cases = [
     { name: 'confirmed success', statuses: [succeeded], expected: 'succeeded' },
     { name: 'confirmed failure', statuses: [failed], expected: 'failed' },
@@ -266,8 +290,20 @@ test('a lost response can be reconciled after recovery without another dispatch'
     },
     { name: 'non-final status', statuses: [{ ...succeeded, final: false }], expected: 'outcome_unknown' },
     { name: 'conflicting statuses', statuses: [succeeded, failed], expected: 'outcome_unknown' },
+    { name: 'matching Stellar success', rpcResults: [rpcSuccess], expected: 'succeeded' },
+    {
+      name: 'matching Stellar failure',
+      rpcResults: [{ ...rpcSuccess, status: 'FAILED', resultXdr: paymentResultXdr(false) }],
+      expected: 'failed',
+    },
+    { name: 'Stellar NOT_FOUND', rpcResults: [{ status: 'NOT_FOUND' }], expected: 'outcome_unknown' },
+    {
+      name: 'Stellar result with a different envelope',
+      rpcResults: [{ ...rpcSuccess, envelopeXdr: buildUnsigned({ sourceSequence: '2' }) }],
+      expected: 'outcome_unknown',
+    },
   ];
-  for (const [index, { name, statuses, expected }] of cases.entries()) {
+  for (const [index, { name, statuses, rpcResults, expected }] of cases.entries()) {
     await t.test(name, async () => {
       const path = state.inDirectory(`recovered-${index}.db`);
       copyFileSync(restoredPath, path);
@@ -275,7 +311,10 @@ test('a lost response can be reconciled after recovery without another dispatch'
         using restored = openRecoveredStore(path, trustedHistory, checkpointPath, recovery);
         assert.deepEqual(readClaims(restored), [approved]);
         assert.equal(readOutcome(restored, approved.operationId), 'outcome_unknown');
-        assert.equal(reconcileOutcome(restored, approved.operationId, statuses), expected);
+        const outcome = rpcResults
+          ? reconcileStellarOutcome(restored, approved.operationId, candidate.network, rpcResults)
+          : reconcileOutcome(restored, approved.operationId, statuses);
+        assert.equal(outcome, expected);
         assert.equal(readFileSync(simulatedEndpoint.attemptsPath, 'utf8'), originalAttempts);
       }
 
@@ -284,7 +323,7 @@ test('a lost response can be reconciled after recovery without another dispatch'
       await restarted.stop();
       using reopened = openCheckedStore(path, trustedHistory);
       assert.equal(readOutcome(reopened, approved.operationId), expected);
-      assert.deepEqual(readClaims(reopened), [approved]);
+      assert.deepEqual(readClaim(reopened, approved.operationId), approved);
       assert.equal(readFileSync(simulatedEndpoint.attemptsPath, 'utf8'), originalAttempts);
       assert.equal(existsSync(simulatedEndpoint.responsePath), false);
     });

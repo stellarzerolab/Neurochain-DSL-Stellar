@@ -134,16 +134,17 @@ results keep the outcome unknown. Every case retains the claim and leaves
 the recorded call count at one, even after restart. A later attempt after
 failure requires a new approval.
 
-The SQLite pilot uses a synthetic transaction identifier and trusted status
-fixtures. It exercises process termination with SQLite durability enabled.
+The SQLite pilot exercises process termination with SQLite durability enabled.
 Host power loss and a real restore procedure remain outside the test evidence.
 
 ### Single native XLM payment status
 
-The existing 5 XLM approval test computes the real Stellar transaction
-hash from the network and exact unsigned XDR. The proposed port binds that
-hash to the operation, network, and approved ActionPlan in the authoritative
-claim before an attempt. A changed envelope requires a new approval.
+Both offline tests use the same unsigned 5 XLM fixture and compute its
+Stellar transaction hash. The SQLite test binds that hash to the operation,
+network, and approved ActionPlan before the simulated call. The recovery
+checkpoint includes the hash. Restoring an older copy preserves the binding
+from the surviving claim history. Status evidence alone cannot create a
+claim, and a different hash under the same approval is rejected.
 
 For this one payment path, use an operator-controlled or explicitly trusted
 read-only RPC source. Check the expected passphrase with
@@ -158,13 +159,15 @@ or inconsistent evidence leave the claim reserved and the outcome unknown.
 The result relies on the configured source's integrity and retention.
 
 ```powershell
-node --test tests/crypto_migration/stellar_payment_approval.test.mjs
+node --test tests/crypto_migration/stellar_payment_approval.test.mjs tests/crypto_migration/sqlite_claim_recovery.test.mjs
 ```
 
-The test uses the installed facilitator SDK to decode simulated RPC
-results and construct unsigned XDR locally. It verifies the lookup
-boundary with an in-memory approval fixture. Durable integration of
-this hash with the SQLite claim and a live read-only source are separate
-steps.
+The tests use the installed facilitator SDK to construct unsigned XDR
+locally and decode simulated RPC results. The recovery test checks that
+matching success and failure can resolve the stored attempt after a
+restart. Missing or mismatched evidence leaves the outcome unknown.
+Each case retains the claim and the simulated receiver records one call.
+A production claim authority and a live read-only source need separate
+validation.
 
 [Stellar contract state archival](https://developers.stellar.org/docs/learn/fundamentals/contract-development/storage/state-archival)
