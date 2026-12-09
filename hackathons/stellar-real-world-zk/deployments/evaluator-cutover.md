@@ -134,10 +134,37 @@ results keep the outcome unknown. Every case retains the claim and leaves
 the recorded call count at one, even after restart. A later attempt after
 failure requires a new approval.
 
-The pilot uses a synthetic transaction identifier and trusted status
-fixtures. A rollout needs an authoritative status source and a transaction
-identifier bound before dispatch. The test exercises process termination
-with SQLite durability enabled. Host power loss and a real restore
-procedure remain outside the test evidence.
+The SQLite pilot uses a synthetic transaction identifier and trusted status
+fixtures. It exercises process termination with SQLite durability enabled.
+Host power loss and a real restore procedure remain outside the test evidence.
+
+### Single native XLM payment status
+
+The existing 5 XLM approval test computes the real Stellar transaction
+hash from the network and exact unsigned XDR. The proposed port binds that
+hash to the operation, network, and approved ActionPlan in the authoritative
+claim before an attempt. A changed envelope requires a new approval.
+
+For this one payment path, use an operator-controlled or explicitly trusted
+read-only RPC source. Check the expected passphrase with
+[`getNetwork`](https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getNetwork)
+on the configured source. Use
+[`getTransaction`](https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getTransaction)
+with the stored hash. Only an included transaction with the matching hash,
+decoded envelope, and consistent payment result resolves the outcome in
+this reference. Fee-bump envelopes and other transaction forms remain
+outside its scope. `NOT_FOUND`, including expired RPC retention, errors,
+or inconsistent evidence leave the claim reserved and the outcome unknown.
+The result relies on the configured source's integrity and retention.
+
+```powershell
+node --test tests/crypto_migration/stellar_payment_approval.test.mjs
+```
+
+The test uses the installed facilitator SDK to decode simulated RPC
+results and construct unsigned XDR locally. It verifies the lookup
+boundary with an in-memory approval fixture. Durable integration of
+this hash with the SQLite claim and a live read-only source are separate
+steps.
 
 [Stellar contract state archival](https://developers.stellar.org/docs/learn/fundamentals/contract-development/storage/state-archival)

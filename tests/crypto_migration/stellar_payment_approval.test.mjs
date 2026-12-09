@@ -72,6 +72,7 @@ function newApproval(profile = candidate.profile, policyVersion = currentPolicy.
     id: 'fixture-approval-' + profile,
     plan: structuredClone(actionPlan),
     digest,
+    network: candidate.network,
     profile,
     policyVersion,
     expiresAt: 150,
@@ -84,7 +85,7 @@ function review(approval, request, verifiedMethods, consumed, now = approvalTime
   if (!approval) return false;
   const requiredMethods = policy.profiles.get(approval.profile);
   if (!requiredMethods || approval.profile !== request.profile || approval.policyVersion !== policy.version ||
-      now >= approval.expiresAt || consumed.has(approval.id) ||
+      approval.network !== request.network || now >= approval.expiresAt || consumed.has(approval.id) ||
       !requiredMethods.every(method => verifiedMethods.has(method)) ||
       !isDeepStrictEqual(request.plan, approval.plan)) return false;
 
@@ -98,7 +99,9 @@ test('the unsigned 5 XLM transaction matches its separate local approval', () =>
     TransactionBuilder.fromXDR(candidate.envelope, candidate.network).signatureBase(),
   );
   assert.deepEqual(payload.networkId(), createHash('sha256').update(Networks.TESTNET).digest());
-  assert.equal(review(newApproval(), candidate, new Set(['ml-dsa-65']), new Set()), true);
+  const approval = newApproval();
+  assert.equal(approval.digest, createHash('sha256').update(payload.toXDR()).digest('hex'));
+  assert.equal(review(approval, candidate, new Set(['ml-dsa-65']), new Set()), true);
 });
 
 for (const [field, changed] of [
@@ -160,4 +163,90 @@ test('the hybrid profile requires both trusted verification results', () => {
   assert.equal(review(approval, hybrid, new Set(['ed25519']), consumed), false);
   assert.equal(review(approval, hybrid, new Set(['ml-dsa-65']), consumed), false);
   assert.equal(review(approval, hybrid, new Set(['ed25519', 'ml-dsa-65']), consumed), true);
+});
+
+// The passphrase and results model reads from an operator-configured RPC.
+// The caller authenticates the source. This test harness has no transport.
+function paymentOutcome(approval, consumed, passphrase, results) {
+  const unknown = 'outcome_unknown';
+  if (!consumed.has(approval.id) || passphrase !== approval.network ||
+      !Array.isArray(results) || results.length !== 1) return unknown;
+  const [record] = results;
+  if (!record || (record.status !== 'SUCCESS' && record.status !== 'FAILED') ||
+      record.txHash !== approval.digest || record.feeBump !== false ||
+      ![record.oldestLedger, record.ledger, record.latestLedger].every(
+        ledger => Number.isInteger(ledger) && ledger > 0 && ledger <= 0xffffffff,
+      ) || record.ledger < record.oldestLedger || record.ledger > record.latestLedger ||
+      typeof record.envelopeXdr !== 'string' || typeof record.resultXdr !== 'string') return unknown;
+
+  try {
+    const envelope = xdr.TransactionEnvelope.fromXDR(record.envelopeXdr, 'base64');
+    const result = xdr.TransactionResult.fromXDR(record.resultXdr, 'base64');
+    if (envelope.switch() !== xdr.EnvelopeType.envelopeTypeTx() ||
+        envelope.toXDR('base64') !== record.envelopeXdr ||
+        result.toXDR('base64') !== record.resultXdr ||
+        TransactionBuilder.fromXDR(envelope, approval.network).hash().toString('hex') !== approval.digest) return unknown;
+
+    const transactionResult = result.result();
+    const expectedCode = record.status === 'SUCCESS' ? 'txSuccess' : 'txFailed';
+    if (transactionResult.switch().name !== expectedCode) return unknown;
+    const operations = transactionResult.results();
+    if (operations.length !== 1 || operations[0].switch().name !== 'opInner' ||
+        operations[0].tr().switch().name !== 'payment') return unknown;
+    const paymentSucceeded = operations[0].tr().paymentResult().switch().name === 'paymentSuccess';
+    if (paymentSucceeded !== (record.status === 'SUCCESS')) return unknown;
+    return paymentSucceeded ? 'succeeded' : 'failed';
+  } catch {
+    return unknown;
+  }
+}
+
+function paymentResultXdr(succeeded) {
+  const result = succeeded ? xdr.PaymentResult.paymentSuccess() : xdr.PaymentResult.paymentUnderfunded();
+  const operation = xdr.OperationResult.opInner(xdr.OperationResultTr.payment(result));
+  return new xdr.TransactionResult({
+    feeCharged: xdr.Int64.fromString('100'),
+    result: succeeded ? xdr.TransactionResultResult.txSuccess([operation]) : xdr.TransactionResultResult.txFailed([operation]),
+    ext: new xdr.TransactionResultExt(0),
+  }).toXDR('base64');
+}
+
+test('the reserved Stellar hash resolves matching ledger evidence without reopening approval', async t => {
+  const approval = newApproval();
+  const fixture = {
+    status: 'SUCCESS',
+    txHash: approval.digest,
+    feeBump: false,
+    oldestLedger: 10,
+    ledger: 11,
+    latestLedger: 12,
+    envelopeXdr: candidate.envelope,
+    resultXdr: paymentResultXdr(true),
+  };
+  const failure = { ...fixture, status: 'FAILED', resultXdr: paymentResultXdr(false) };
+  const methods = new Set(['ml-dsa-65']);
+  assert.equal(paymentOutcome(approval, new Set(), approval.network, [fixture]), 'outcome_unknown');
+  const cases = [
+    { name: 'confirmed success', results: [fixture], expected: 'succeeded' },
+    { name: 'confirmed failure', results: [failure], expected: 'failed' },
+    { name: 'not found in retained history', results: [{ status: 'NOT_FOUND' }] },
+    { name: 'wrong network', passphrase: Networks.FUTURENET, results: [fixture] },
+    { name: 'wrong returned hash', results: [{ ...fixture, txHash: '0'.repeat(64) }] },
+    { name: 'different envelope with the right claimed hash', results: [{ ...fixture, envelopeXdr: buildUnsigned({ fee: '200' }) }] },
+    { name: 'result code contradicts status', results: [{ ...failure, resultXdr: fixture.resultXdr }] },
+    { name: 'missing ledger number', results: [{ ...fixture, ledger: undefined }] },
+    { name: 'ledger outside reported history', results: [{ ...fixture, ledger: 13 }] },
+    { name: 'fee-bump status outside the fixture scope', results: [{ ...fixture, feeBump: true }] },
+    { name: 'malformed result XDR', results: [{ ...fixture, resultXdr: 'invalid' }] },
+    { name: 'conflicting source results', results: [fixture, failure] },
+  ];
+  for (const { name, passphrase = approval.network, results, expected = 'outcome_unknown' } of cases) {
+    await t.test(name, () => {
+      const consumed = new Set();
+      assert.equal(review(approval, candidate, methods, consumed), true);
+      assert.equal(paymentOutcome(approval, consumed, passphrase, results), expected);
+      assert.equal(review(approval, candidate, methods, consumed), false);
+      assert.deepEqual([...consumed], [approval.id]);
+    });
+  }
 });
