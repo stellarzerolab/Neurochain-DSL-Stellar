@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
-import { existsSync, mkdtempDisposableSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempDisposableSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
@@ -12,7 +12,10 @@ import {
   openCheckedStore,
   openRecoveredStore,
   readClaims,
+  readOutcome,
+  reconcileOutcome,
   recoveryCheckpoint,
+  simulatedAttempt,
 } from './sqlite_claim_fixture.mjs';
 
 const [approved, separatelyApproved] = approvals;
@@ -200,7 +203,7 @@ test('a frozen recovery checkpoint detects missing claims and rejects an older r
   assert.equal(insertClaim(restored, separatelyApproved), 'already_claimed');
 });
 
-test('a dispatched operation stays reserved when its response is lost and an old backup is restored', {
+test('a lost response can be reconciled after recovery without another dispatch', {
   timeout: 15000,
 }, async t => {
   const state = fixture(t);
@@ -215,6 +218,7 @@ test('a dispatched operation stays reserved when its response is lost and an old
     responsePath: state.inDirectory('response.json'),
   };
   const recovery = { scope: 'fixture-testnet-claims', epoch: 'fixture-lost-response-recovery' };
+  const expectedAttempt = simulatedAttempt(approved);
   {
     using source = openCheckedStore(state.path, []);
     await backup(source, restoredPath);
@@ -238,17 +242,51 @@ test('a dispatched operation stays reserved when its response is lost and an old
   }
   assert.deepEqual(trustedHistory, [approved]);
   const originalAttempts = readFileSync(simulatedEndpoint.attemptsPath, 'utf8');
-  assert.equal(originalAttempts, JSON.stringify(approved) + '\n');
+  assert.equal(originalAttempts, JSON.stringify(expectedAttempt) + '\n');
   assert.equal(existsSync(simulatedEndpoint.responsePath), false);
   writeFileSync(checkpointPath, JSON.stringify(recoveryCheckpoint(recovery, trustedHistory)), { flag: 'wx' });
   assert.throws(() => openRecoveredStore(restoredPath, [], checkpointPath, recovery), /checkpoint_mismatch/);
-  {
-    using restored = openRecoveredStore(restoredPath, trustedHistory, checkpointPath, recovery);
-    assert.deepEqual(readClaims(restored), [approved]);
-  }
+  const succeeded = { ...expectedAttempt, final: true, outcome: 'succeeded' };
+  const failed = { ...expectedAttempt, final: true, outcome: 'failed' };
+  const cases = [
+    { name: 'confirmed success', statuses: [succeeded], expected: 'succeeded' },
+    { name: 'confirmed failure', statuses: [failed], expected: 'failed' },
+    { name: 'missing status', statuses: [], expected: 'outcome_unknown' },
+    {
+      name: 'wrong operation',
+      statuses: [{ ...succeeded, operationId: separatelyApproved.operationId }],
+      expected: 'outcome_unknown',
+    },
+    { name: 'wrong transaction', statuses: [{ ...succeeded, transactionId: 'other' }], expected: 'outcome_unknown' },
+    { name: 'wrong network', statuses: [{ ...succeeded, network: 'other' }], expected: 'outcome_unknown' },
+    {
+      name: 'wrong ActionPlan',
+      statuses: [{ ...succeeded, actionPlanHash: '0'.repeat(64) }],
+      expected: 'outcome_unknown',
+    },
+    { name: 'non-final status', statuses: [{ ...succeeded, final: false }], expected: 'outcome_unknown' },
+    { name: 'conflicting statuses', statuses: [succeeded, failed], expected: 'outcome_unknown' },
+  ];
+  for (const [index, { name, statuses, expected }] of cases.entries()) {
+    await t.test(name, async () => {
+      const path = state.inDirectory(`recovered-${index}.db`);
+      copyFileSync(restoredPath, path);
+      {
+        using restored = openRecoveredStore(path, trustedHistory, checkpointPath, recovery);
+        assert.deepEqual(readClaims(restored), [approved]);
+        assert.equal(readOutcome(restored, approved.operationId), 'outcome_unknown');
+        assert.equal(reconcileOutcome(restored, approved.operationId, statuses), expected);
+        assert.equal(readFileSync(simulatedEndpoint.attemptsPath, 'utf8'), originalAttempts);
+      }
 
-  const restarted = await workerFor(state, { path: restoredPath, trustedHistory, simulatedEndpoint });
-  assert.deepEqual(await restarted.claim(approved), { phase: 'committed', result: 'already_claimed' });
-  assert.equal(readFileSync(simulatedEndpoint.attemptsPath, 'utf8'), originalAttempts);
-  assert.equal(existsSync(simulatedEndpoint.responsePath), false);
+      const restarted = await workerFor(state, { path, trustedHistory, simulatedEndpoint });
+      assert.deepEqual(await restarted.claim(approved), { phase: 'committed', result: 'already_claimed' });
+      await restarted.stop();
+      using reopened = openCheckedStore(path, trustedHistory);
+      assert.equal(readOutcome(reopened, approved.operationId), expected);
+      assert.deepEqual(readClaims(reopened), [approved]);
+      assert.equal(readFileSync(simulatedEndpoint.attemptsPath, 'utf8'), originalAttempts);
+      assert.equal(existsSync(simulatedEndpoint.responsePath), false);
+    });
+  }
 });

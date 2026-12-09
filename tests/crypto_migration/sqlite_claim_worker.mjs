@@ -1,5 +1,5 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
-import { insertClaim, openCheckedStore } from './sqlite_claim_fixture.mjs';
+import { insertClaim, openCheckedStore, simulatedAttempt } from './sqlite_claim_fixture.mjs';
 
 process.once('message', ({ path, trustedHistory, simulatedEndpoint }) => {
   const db = openCheckedStore(path, trustedHistory);
@@ -16,8 +16,9 @@ process.once('message', ({ path, trustedHistory, simulatedEndpoint }) => {
     if (simulatedEndpoint && result === 'claimed') {
       // The endpoint records every attempt, including repeats. Hold the
       // simulated response in memory at the point before local recording.
-      appendFileSync(simulatedEndpoint.attemptsPath, JSON.stringify(request) + '\n', { flush: true });
-      const response = { operationId: request.operationId, status: 'fixture_accepted' };
+      const attempt = simulatedAttempt(request);
+      appendFileSync(simulatedEndpoint.attemptsPath, JSON.stringify(attempt) + '\n', { flush: true });
+      const response = { transactionId: attempt.transactionId, status: 'fixture_accepted' };
       process.off('message', claim);
       process.once('message', () => {
         writeFileSync(simulatedEndpoint.responsePath, JSON.stringify(response), { flush: true });

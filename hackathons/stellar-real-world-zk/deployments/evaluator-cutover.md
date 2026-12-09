@@ -126,10 +126,18 @@ After recovery and worker restart, the same approval returns
 `already_claimed` and the simulated endpoint still has exactly one attempt.
 The endpoint records every attempt and performs no deduplication.
 
-The execution gate also needs a separate way to establish the outcome of an
-attempt whose response was lost. Keep the claim in place and the operation
-closed pending reconciliation. The pilot exercises process termination with
-SQLite durability enabled. Host power loss and a real restore procedure
-remain outside the test evidence.
+The same test reopens the recovered copy with each simulated status. A
+single final result resolves `outcome_unknown` to `succeeded` or `failed`
+when the transaction identifier, network, operation, and ActionPlan digest
+match the reserved attempt. Missing, mismatched, non-final, and conflicting
+results keep the outcome unknown. Every case retains the claim and leaves
+the recorded call count at one, even after restart. A later attempt after
+failure requires a new approval.
+
+The pilot uses a synthetic transaction identifier and trusted status
+fixtures. A rollout needs an authoritative status source and a transaction
+identifier bound before dispatch. The test exercises process termination
+with SQLite durability enabled. Host power loss and a real restore
+procedure remain outside the test evidence.
 
 [Stellar contract state archival](https://developers.stellar.org/docs/learn/fundamentals/contract-development/storage/state-archival)

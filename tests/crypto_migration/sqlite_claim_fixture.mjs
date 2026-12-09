@@ -23,7 +23,9 @@ export function createStore(path) {
         ordinal INTEGER PRIMARY KEY,
         operationId TEXT NOT NULL UNIQUE,
         network TEXT NOT NULL,
-        actionPlanHash TEXT NOT NULL
+        actionPlanHash TEXT NOT NULL,
+        outcome TEXT NOT NULL DEFAULT 'outcome_unknown'
+          CHECK (outcome IN ('outcome_unknown', 'succeeded', 'failed'))
       ) STRICT
     `);
   } finally {
@@ -45,6 +47,39 @@ export function insertClaim(db, request) {
     ON CONFLICT(operationId) DO NOTHING
   `).run(approval.operationId, approval.network, approval.actionPlanHash);
   return result.changes === 1 ? 'claimed' : 'already_claimed';
+}
+
+// This synthetic identifier binds the exact fixture request. A real adapter
+// would use the transaction identifier known before the authorized attempt.
+export function simulatedAttempt({ operationId, network, actionPlanHash }) {
+  const transactionId = createHash('sha256')
+    .update(JSON.stringify(['neurochain-simulated-attempt-v1', operationId, network, actionPlanHash]))
+    .digest('hex');
+  return { operationId, network, actionPlanHash, transactionId };
+}
+
+export function readOutcome(db, operationId) {
+  return db.prepare('SELECT outcome FROM claims WHERE operationId = ?').get(operationId)?.outcome ?? null;
+}
+
+// Model a status lookup from a trusted source. Only one exact, final result
+// can resolve an unknown outcome. Reconciliation only writes the outcome.
+export function reconcileOutcome(db, operationId, statuses) {
+  const claim = db.prepare('SELECT operationId, network, actionPlanHash FROM claims WHERE operationId = ?')
+    .get(operationId);
+  if (!claim) return null;
+
+  if (Array.isArray(statuses) && statuses.length === 1) {
+    const [status] = statuses;
+    const outcome = status?.outcome;
+    if ((outcome === 'succeeded' || outcome === 'failed') &&
+        isDeepStrictEqual(status, { ...simulatedAttempt(claim), final: true, outcome })) {
+      db.prepare(`
+        UPDATE claims SET outcome = ? WHERE operationId = ? AND outcome = 'outcome_unknown'
+      `).run(outcome, operationId);
+    }
+  }
+  return readOutcome(db, operationId);
 }
 
 // trustedHistory is a complete, independently confirmed input in this fixture.
