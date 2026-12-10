@@ -227,4 +227,45 @@ route loss and the persistence of the fixture quarantine across restart.
 Independent failure domains, a real network partition, and operator-led
 production fencing remain separate acceptance checks.
 
+### Failover across two networked PostgreSQL test nodes
+
+Run the network test from the repository root in WSL with the cached image
+and installed Stellar SDK used above. Two PostgreSQL containers have
+separate volumes. An observer container exercises the client route and
+holds the simulated-call log. The Docker host manages two internal bridge
+networks. The test publishes no ports and pulls no images.
+
+```powershell
+$hash = node --input-type=module -e "import { approvals } from './tests/crypto_migration/sqlite_claim_fixture.mjs'; console.log(approvals[0].transactionId)"
+if ($LASTEXITCODE -ne 0 -or $hash -notmatch '^[0-9a-f]{64}$') { throw 'Invalid fixture hash' }
+$path = wsl.exe --exec wslpath -a (Resolve-Path -LiteralPath 'tests/crypto_migration/postgres_network_failover.sh').Path
+if ($LASTEXITCODE -ne 0 -or !$path) { throw 'Could not resolve the WSL test path' }
+wsl.exe --exec bash -c 'set -e; script=$(mktemp); trap "rm -f -- \"$script\"" EXIT; sed "s/[[:cntrl:]]$//" "$1" > "$script"; timeout --kill-after=45s 180s bash "$script" "$2" </dev/null' bash $path $hash
+if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL network failover failed' }
+```
+
+The runner waits for synchronous WAL replication and checks the exact
+claim on the standby before logging the simulated call. It detaches the
+primary from the replication network and requires a failed TCP write probe
+on that route alongside a successful write probe on the client network.
+Promotion must remain blocked in that state.
+
+The controller then detaches the primary from the client network and checks
+through the host Docker socket that the old container has zero network
+attachments. It rechecks the exact standby row before promotion. The
+observer can write to the new primary. The old container restarts with
+the same volume, remains detached, and its two former TCP endpoints reject
+the probes. A probe through its isolated Unix socket establishes that
+PostgreSQL really restarted and can still write locally. The observer
+retries the original operation through the new primary and sees
+`already_claimed`. The replicated transaction hash and `outcome_unknown`
+remain unchanged and the log contains one simulated call.
+
+Both database nodes share one Docker host. This exercises TCP partitioning
+and host-controlled network fencing across a container restart. The
+operator's Docker access can reattach the node, so it remains in the test
+trust boundary. Independent host failure, qualified production fencing,
+and safe rejoin after rewinding or rebuilding the original primary
+require separate validation.
+
 [Stellar contract state archival](https://developers.stellar.org/docs/learn/fundamentals/contract-development/storage/state-archival)
