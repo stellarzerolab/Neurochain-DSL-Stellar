@@ -90,17 +90,54 @@ attempt() {
   printf '%s\n' "$result"
 }
 
+probe_write() {
+  # A separate operation avoids confusing a uniqueness rejection with fencing.
+  sql "$1" -v tx="$tx_hash" <<'SQL'
+BEGIN;
+SET LOCAL synchronous_commit = 'local';
+INSERT INTO claims (operation_id, tx_hash) VALUES ('fixture-writer-probe', :'tx')
+RETURNING operation_id;
+ROLLBACK;
+SQL
+}
+
+primary_fenced() {
+  local probe_status=0
+  # The old process and its stale client route must both be unavailable.
+  # psql exit 2 indicates a connection failure, distinct from a SQL error.
+  probe_write "$primary_socket" >"$root/old-writer-probe.log" 2>&1 || probe_status=$?
+  [[ "$probe_status" == 2 ]] &&
+    [[ ! -e "$primary_data" ]] &&
+    [[ ! -S "$primary_socket/.s.PGSQL.5432" ]] &&
+    ! kill -0 "$primary_pid" 2>/dev/null
+}
+
+promote_if_fenced() {
+  primary_fenced || return 3
+  pg_ctl -D "$standby_data" -w -t 15 promote >/dev/null || return 1
+}
+
+read -r primary_pid < "$primary_data/postmaster.pid"
+[[ "$primary_pid" =~ ^[1-9][0-9]*$ ]]
 [[ $(attempt "$primary_socket" "$standby_socket") == claimed ]]
+[[ $(probe_write "$primary_socket") == fixture-writer-probe ]]
+promotion_status=0
+promote_if_fenced || promotion_status=$?
+if [[ "$promotion_status" != 3 ]]; then
+  printf 'Expected fencing to block promotion while the old writer was active (status %s)\n' "$promotion_status" >&2
+  exit 1
+fi
+[[ $(sql "$standby_socket" -c 'SELECT pg_is_in_recovery()') == t ]]
 
 # No response is recorded. Stop the primary and remove its data from the
 # active path before promoting the independently persisted replica.
 pg_ctl -D "$primary_data" -w -t 15 stop -m immediate >/dev/null
 mv "$primary_data" "$root/retired-primary"
-[[ ! -e "$primary_data" ]]
-[[ ! -S "$primary_socket/.s.PGSQL.5432" ]]
-pg_ctl -D "$standby_data" -w -t 15 promote >/dev/null
+promote_if_fenced
 [[ $(sql "$standby_socket" -c 'SELECT pg_is_in_recovery()') == f ]]
+primary_fenced
+[[ $(probe_write "$standby_socket") == fixture-writer-probe ]]
 [[ $(attempt "$standby_socket" "$standby_socket") == already_claimed ]]
 [[ $(sql "$standby_socket" -c 'SELECT operation_id, tx_hash, outcome FROM claims') == "$expected" ]]
 [[ $(cat "$root/attempts.log") == "$operation_id" ]]
-printf '%s\n' 'standby_promoted=true primary_offline=true retry=already_claimed attempts=1 outcome=outcome_unknown'
+printf '%s\n' 'promotion_blocked_while_primary_writable=true old_writer_unreachable=true new_writer_accepts_writes=true retry=already_claimed attempts=1 outcome=outcome_unknown'

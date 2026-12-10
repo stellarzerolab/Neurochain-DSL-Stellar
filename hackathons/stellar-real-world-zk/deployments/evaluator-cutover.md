@@ -194,6 +194,13 @@ moves the primary data out of the active path, and promotes the standby.
 The same claim command on the promoted standby returns `already_claimed`.
 The transaction hash survives and the outcome remains `outcome_unknown`.
 
+The test first uses a distinct write probe against the old primary and
+checks that promotion is refused while the primary can write. Promotion
+requires the original process to be gone, its data path retired, and a
+connection failure on its client socket. After promotion the stale route
+still fails and a write probe succeeds on the new primary. Both successful
+probes roll back their test rows.
+
 Run from the repository root with the pinned image already present in WSL
 Docker, and the same installed Stellar SDK as the Node tests. The container
 uses only Unix sockets and temporary storage. The invocation does not pull
@@ -208,8 +215,9 @@ Get-Content -Raw -LiteralPath 'tests/crypto_migration/postgres_claim_failover.sh
 if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL failover smoke failed' }
 ```
 
-The database processes share one test host. The fixture stops the old
-primary before promotion. Independent failure domains, production fencing,
-and operator-led recovery remain separate acceptance checks.
+The database processes share one test host. The test verifies local process
+and route fencing. Independent failure domains, fencing through a network
+partition or stale-node restart, and operator-led recovery remain separate
+acceptance checks.
 
 [Stellar contract state archival](https://developers.stellar.org/docs/learn/fundamentals/contract-development/storage/state-archival)
