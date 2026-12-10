@@ -9,6 +9,8 @@ tx_hash=${1:?Pass the unsigned Stellar fixture hash}
 image='stellar/quickstart@sha256:3b98cc624a235215bbb2dedd18bd3ec3a498053b6b6533533b6a0d94354a7885'
 pg=/usr/lib/postgresql/16/bin
 data=/var/lib/postgresql/nc-failover
+rebuilt_data=/var/lib/postgresql/nc-rebuilt-standby
+rebuild_backup=/tmp/nc-rebuild-source
 read -r run_id < /proc/sys/kernel/random/uuid
 prefix="nc-pg-failover-$run_id"
 replication="$prefix-replication"
@@ -89,8 +91,9 @@ sql() {
 }
 
 start_pg() {
-  docker_local exec "$1" "$pg/pg_ctl" -D "$data" -l "$data/server.log" -w -t 15 start \
-    -o "-c listen_addresses='*' -k /tmp" >/dev/null
+  local node=$1 pgdata=$2 listen_addresses=$3
+  docker_local exec "$node" "$pg/pg_ctl" -D "$pgdata" -l "$pgdata/server.log" -w -t 15 start \
+    -o "-c listen_addresses='$listen_addresses' -k /tmp" >/dev/null
 }
 
 docker_local exec "$primary" "$pg/initdb" --no-locale \
@@ -99,7 +102,7 @@ docker_local exec "$primary" "$pg/initdb" --no-locale \
 printf 'local all all peer\nhost replication postgres %s/32 trust\nhost postgres postgres %s/32 trust\nhost postgres postgres %s/32 trust\n' \
   "$standby_ip" "$standby_ip" "$observer_ip" |
   docker_local exec -i "$primary" tee "$data/pg_hba.conf" >/dev/null
-start_pg "$primary"
+start_pg "$primary" "$data" '*'
 sql "$primary" /tmp -f - <<'SQL'
 CREATE TABLE claims (
   operation_id text PRIMARY KEY,
@@ -110,7 +113,7 @@ SQL
 docker_local exec "$standby" "$pg/pg_basebackup" -w \
   -d "host=$primary_replication_ip user=postgres application_name=nc_standby connect_timeout=3" \
   -D "$data" --write-recovery-conf --wal-method=stream
-start_pg "$standby"
+start_pg "$standby" "$data" '*'
 sql "$primary" /tmp -c "ALTER SYSTEM SET synchronous_standby_names = 'FIRST 1 (nc_standby)'"
 sql "$primary" /tmp -c 'SELECT pg_reload_conf()' >/dev/null
 
@@ -170,6 +173,13 @@ connection_blocked() {
   [[ "$status" == 2 ]]
 }
 
+require_networks() {
+  local observed
+  observed=$(docker_local inspect --format \
+    '{{range $network, $_ := .NetworkSettings.Networks}}{{println $network}}{{end}}' "$1") || return 1
+  [[ "$observed" == "$2" ]]
+}
+
 promote_if_fenced() {
   local attachment_state
   # The controller checks Docker's state through the local management socket.
@@ -208,7 +218,7 @@ promote_if_fenced
 
 docker_local exec "$primary" "$pg/pg_ctl" -D "$data" -w -t 10 stop -m immediate >/dev/null
 docker_local restart -t 10 "$primary" >/dev/null
-start_pg "$primary"
+start_pg "$primary" "$data" '*'
 [[ $(docker_local inspect --format '{{.State.Running}} {{len .NetworkSettings.Networks}}' "$primary") == 'true 0' ]]
 [[ $(read_claim "$primary") == "$expected" ]]
 [[ $(probe_write "$primary" /tmp) == fixture-writer-probe ]]
@@ -216,5 +226,67 @@ connection_blocked "$standby" "$primary_replication_ip"
 connection_blocked "$observer" "$primary_client_ip"
 [[ $(attempt "$observer" "$standby_client_ip") == already_claimed ]]
 [[ $(read_claim "$standby") == "$expected" ]]
+
+# The marker exists only on the promoted database until the rebuild.
+sql "$observer" "$standby_client_ip" -c "CREATE TABLE rejoin_markers (marker text PRIMARY KEY)"
+sql "$observer" "$standby_client_ip" -c "INSERT INTO rejoin_markers VALUES ('after-promotion')"
+[[ $(sql "$primary" /tmp -c "SELECT to_regclass('public.rejoin_markers') IS NULL") == t ]]
+
+# Keep both network attachments absent while retiring and replacing the old
+# cluster. Transfer the verified backup over Docker's host control channel.
+docker_local exec "$primary" "$pg/pg_ctl" -D "$data" -w -t 10 stop -m fast >/dev/null
+docker_local exec "$primary" mv "$data" "$data-retired"
+require_networks "$primary" ''
+printf 'local replication postgres peer\n' |
+  docker_local exec -i "$standby" sh -c 'cat >> "$1"' sh "$data/pg_hba.conf"
+sql "$standby" /tmp -c 'SELECT pg_reload_conf()' >/dev/null
+docker_local exec "$standby" "$pg/pg_basebackup" -w -h /tmp -D "$rebuild_backup" \
+  --checkpoint=fast --wal-method=stream
+docker_local exec "$primary" mkdir -m 700 "$rebuilt_data"
+docker_local exec "$standby" tar -C "$rebuild_backup" -cf - . |
+  docker_local exec -i "$primary" tar -C "$rebuilt_data" -xf -
+docker_local exec "$primary" "$pg/pg_verifybackup" "$rebuilt_data" >/dev/null
+printf "primary_conninfo = 'host=%s user=postgres application_name=nc_rejoined connect_timeout=3'\n" "$standby_ip" |
+  docker_local exec -i "$primary" sh -c 'cat >> "$1"' sh "$rebuilt_data/postgresql.auto.conf"
+docker_local exec "$primary" touch "$rebuilt_data/standby.signal"
+start_pg "$primary" "$rebuilt_data" ''
+require_networks "$primary" ''
+[[ $(sql "$primary" /tmp -c 'SELECT pg_is_in_recovery()') == t ]]
+[[ $(read_claim "$primary") == "$expected" ]]
+[[ $(sql "$primary" /tmp -c 'SELECT marker FROM rejoin_markers') == after-promotion ]]
+write_status=0
+write_result=$(probe_write "$primary" /tmp 2>&1) || write_status=$?
+[[ "$write_status" == 3 && "$write_result" == *'read-only transaction'* ]]
+
+# The rebuilt node may now receive WAL. Keep its client network detached
+# and its TCP listener off while verifying synchronous replay from the new primary.
+docker_local network connect "$replication" "$primary"
+require_networks "$primary" "$replication"
+rejoined_ip=$(ipv4 "$primary" "$replication")
+printf 'host replication postgres %s/32 trust\n' "$rejoined_ip" |
+  docker_local exec -i "$standby" sh -c 'cat >> "$1"' sh "$data/pg_hba.conf"
+sql "$standby" /tmp -c "ALTER SYSTEM SET synchronous_standby_names = 'FIRST 1 (nc_rejoined)'"
+sql "$standby" /tmp -c 'SELECT pg_reload_conf()' >/dev/null
+rejoin_ready() {
+  [[ $(sql "$standby" /tmp -c "SELECT count(*) FROM pg_stat_replication
+    WHERE application_name = 'nc_rejoined' AND state = 'streaming' AND sync_state = 'sync'") == 1 ]]
+}
+for ((attempt=0; attempt<40; attempt++)); do
+  if rejoin_ready; then break; fi
+  sleep 0.25
+done
+rejoin_ready
+[[ $(sql "$primary" /tmp -c "SELECT status || '|' || sender_host FROM pg_stat_wal_receiver") == "streaming|$standby_ip" ]]
+sql "$observer" "$standby_client_ip" -f - <<'SQL'
+SET synchronous_commit = 'remote_apply';
+INSERT INTO rejoin_markers VALUES ('after-rejoin');
+SQL
+[[ $(sql "$primary" /tmp -c "SELECT count(*) FROM rejoin_markers WHERE marker = 'after-rejoin'") == 1 ]]
+[[ $(sql "$primary" /tmp -c 'SELECT pg_is_in_recovery()') == t ]]
+require_networks "$primary" "$replication"
+[[ $(read_claim "$primary") == "$expected" ]]
+connection_blocked "$standby" "$rejoined_ip"
+connection_blocked "$observer" "$primary_client_ip"
+[[ $(attempt "$observer" "$standby_client_ip") == already_claimed ]]
 [[ $(docker_local exec "$observer" cat /dev/shm/simulated-attempts.log) == "$operation_id" ]]
-printf '%s\n' 'replication_link_lost=true partial_fence_blocked=true old_networks_at_promotion=0 old_networks_after_restart=0 old_tcp_routes_blocked=true new_writer_accepts_writes=true retry=already_claimed attempts=1 outcome=outcome_unknown'
+printf '%s\n' 'replication_link_lost=true partial_fence_blocked=true old_networks_at_promotion=0 old_networks_after_restart=0 old_tcp_routes_blocked=true rebuilt_while_fenced=true rejoined_read_only=true rejoined_synchronous=true client_fence_retained=true retry=already_claimed attempts=1 outcome=outcome_unknown'

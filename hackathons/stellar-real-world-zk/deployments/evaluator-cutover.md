@@ -229,9 +229,9 @@ production fencing remain separate acceptance checks.
 
 ### Failover across two networked PostgreSQL test nodes
 
-Run the network test from the repository root in WSL with the cached image
-and installed Stellar SDK used above. Two PostgreSQL containers have
-separate volumes. An observer container exercises the client route and
+Run the network and rejoin test from the repository root in WSL with the
+cached image and installed Stellar SDK used above. Two PostgreSQL
+containers have separate volumes. An observer exercises the client route and
 holds the simulated-call log. The Docker host manages two internal bridge
 networks. The test publishes no ports and pulls no images.
 
@@ -261,11 +261,24 @@ retries the original operation through the new primary and sees
 `already_claimed`. The replicated transaction hash and `outcome_unknown`
 remain unchanged and the log contains one simulated call.
 
-Both database nodes share one Docker host. This exercises TCP partitioning
-and host-controlled network fencing across a container restart. The
-operator's Docker access can reattach the node, so it remains in the test
-trust boundary. Independent host failure, qualified production fencing,
-and safe rejoin after rewinding or rebuilding the original primary
-require separate validation.
+To return the old node, the runner moves its old data out of the active
+path. It takes a fresh physical backup from the promoted primary, copies
+it through the host control channel, and verifies it on the detached node
+with `pg_verifybackup`. The rebuilt cluster starts with `standby.signal`
+and an empty TCP listen address. Its local socket must report recovery,
+show both the exact claim and the marker written after promotion, and
+reject an insert as read-only.
+
+Only the replication network is then attached to the rebuilt node. A
+second marker written through the primary with `remote_apply` must appear
+on the rebuilt standby. The test confirms synchronous streaming from the
+promoted primary, the continued absence of the old client route, and the
+same single-call result after rejoin. The client network stays detached.
+
+Both database nodes share one Docker host, which can reattach either node
+through its trusted control channel. The test verifies a fresh physical
+rebuild under fencing in this topology. A separate two-host test must
+exercise the actual external fence and confirm that it persists through
+host restart and control-plane failure.
 
 [Stellar contract state archival](https://developers.stellar.org/docs/learn/fundamentals/contract-development/storage/state-archival)
