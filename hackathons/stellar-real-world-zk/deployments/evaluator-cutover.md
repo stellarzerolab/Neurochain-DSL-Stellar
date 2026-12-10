@@ -194,12 +194,19 @@ moves the primary data out of the active path, and promotes the standby.
 The same claim command on the promoted standby returns `already_claimed`.
 The transaction hash survives and the outcome remains `outcome_unknown`.
 
-The test first uses a distinct write probe against the old primary and
-checks that promotion is refused while the primary can write. Promotion
-requires the original process to be gone, its data path retired, and a
-connection failure on its client socket. After promotion the stale route
-still fails and a write probe succeeds on the new primary. Both successful
-probes roll back their test rows.
+The test uses a distinct write probe which rolls back its test row. It checks
+that promotion is refused while the old primary can write, then hides its
+original client socket. The original route fails while a second socket still
+accepts writes, and promotion remains blocked. Promotion requires the old
+process to stop, its data path to be retired, and both old socket entries to
+be absent.
+
+Even after the old process stops, promotion is refused until a deny-all
+local authentication rule is saved in the retired data. The test promotes
+the standby, starts that same retired cluster, and recreates
+both socket entries. Both reject the write probe at authentication. The
+promoted standby accepts a fresh write probe and still refuses the original
+claim. This uses disposable PostgreSQL state inside the test container.
 
 Run from the repository root with the pinned image already present in WSL
 Docker, and the same installed Stellar SDK as the Node tests. The container
@@ -215,9 +222,9 @@ Get-Content -Raw -LiteralPath 'tests/crypto_migration/postgres_claim_failover.sh
 if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL failover smoke failed' }
 ```
 
-The database processes share one test host. The test verifies local process
-and route fencing. Independent failure domains, fencing through a network
-partition or stale-node restart, and operator-led recovery remain separate
-acceptance checks.
+Inside one test host, the test verifies the promotion decision during local
+route loss and the persistence of the fixture quarantine across restart.
+Independent failure domains, a real network partition, and operator-led
+production fencing remain separate acceptance checks.
 
 [Stellar contract state archival](https://developers.stellar.org/docs/learn/fundamentals/contract-development/storage/state-archival)
