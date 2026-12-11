@@ -56,6 +56,37 @@ The public regression fixtures are `../fixtures/groth16_approved.json`,
 image ID, canonical public journal and journal digest. They do not contain the
 private policy, commitment salt or audit nonce.
 
+## Offline one-time transfer test
+
+Run from the repository root with the locked Rust dependencies in the local
+Cargo cache.
+
+```sh
+cargo test --offline --locked --release --manifest-path hackathons/stellar-real-world-zk/soroban/Cargo.toml --test groth16_proof exact_owner_approval_transfers_once_and_rolls_back_on_token_failure
+```
+
+The test registers a test-only transfer gate, the existing NeuroChain
+attestation contract, the Groth16 verifier and a Stellar Asset Contract in
+one local Soroban SDK ledger. It verifies `../fixtures/groth16_soroban_transfer.json`
+and checks that an owner-authorized operation transfers exactly five test
+tokens once. Changed arguments, missing authorization, replays and a direct
+token call without the gate's authorization leave the balances unchanged.
+Insufficient funds also roll back the gate's approval-use marker, so the
+exact same approved transfer can succeed once the fixture balance is funded.
+
+The public proof comes from the existing RISC Zero 3.1.0 host in custom input
+mode with the evaluator image used by the bundled approved proof. The
+synthetic witness adapts `../risc0/private_input.example.json` to the test
+gate's valid contract address in `tests/groth16_proof/transfer.rs`, `50000000`
+minor units and asset `aaa`. The policy's allowed contract, contract/function
+and asset use those same values. The proof fixture contains only the public
+seal and journal metadata. See [the evaluator reproduction procedure](../README.md#rebuild-the-evaluator-used-in-the-bundled-receipts)
+to recover the matching guest ELF.
+
+Owner authorization uses a call-specific Soroban SDK mock. The gate is
+compiled only for this native SDK test. Cross-network binding, deployment,
+real signatures and ledger state archival require separate validation.
+
 Persistent nullifier and instance entries are extended to the network maximum
 TTL whenever they are accessed. A deployment intended to preserve replay
 state beyond that horizon still needs a maintenance/restore policy. A cutover
