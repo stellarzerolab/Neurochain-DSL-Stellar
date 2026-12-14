@@ -58,21 +58,63 @@ private policy, commitment salt or audit nonce.
 
 ## Offline one-time transfer test
 
-Run from the repository root with the locked Rust dependencies in the local
-Cargo cache.
+**Five-minute walkthrough.** An agent wants to buy credits by sending Alice
+five test tokens. You approve that one purchase. Can the agent pay Bob
+instead, raise the price or pay twice?
+
+### 1. Predict what can move
+
+The bundled Groth16 proof ties a private policy decision to a typed action
+plan for five tokens and Alice's address. The owner separately authorizes one
+operation. The gate rebuilds the plan from the proposed call and checks that
+the proof, approval and call agree. A successful transfer marks the operation
+used in the same ledger transaction.
+
+### 2. Run the existing test
+
+From the repository root, use Rust and Cargo with the **Soroban crate's**
+locked dependencies already cached. The root CLI has a separate lockfile.
+Allow extra time for the first build. If Cargo reports a missing package or
+Git revision offline, the cache is incomplete. You can still read the example
+below. No wallet, Stellar CLI, local network or live tokens are needed.
 
 ```sh
-cargo test --offline --locked --release --manifest-path hackathons/stellar-real-world-zk/soroban/Cargo.toml --test groth16_proof exact_owner_approval_transfers_once_and_rolls_back_on_token_failure
+cargo test --offline --locked --quiet --release --manifest-path hackathons/stellar-real-world-zk/soroban/Cargo.toml --test groth16_proof transfer:: -- --show-output
 ```
 
-The test registers a test-only transfer gate, the existing NeuroChain
-attestation contract, the Groth16 verifier and a Stellar Asset Contract in
-one local Soroban SDK ledger. It verifies `../fixtures/groth16_soroban_transfer.json`
-and checks that an owner-authorized operation transfers exactly five test
-tokens once. Changed arguments, missing authorization, replays and a direct
-token call without the gate's authorization leave the balances unchanged.
-Insufficient funds also roll back the gate's approval-use marker, so the
-exact same approved transfer can succeed once the fixture balance is funded.
+### 3. Check who got paid
+
+Look for **1 passed** and these lines in the successful test output.
+Alice and Bob are labels for two local test addresses.
+
+```text
+Offline Soroban SDK | Buy credits for Alice with 5 test tokens
+Proof supplied without owner approval -> blocked (ApprovalUnavailable)
+Only 4 tokens available -> transfer failed, approval still unused
+Separate approval for 6 with proof for 5 -> blocked (PlanMismatch)
+Change 5 to 6 -> blocked (PlanMismatch)
+Change Alice to Bob -> blocked (PlanMismatch)
+Direct transfer without gate authorization -> blocked
+Matching Groth16 proof and owner approval -> transferred 5 to Alice once
+Reuse approval -> blocked (ApprovalUsed)
+Balances | gate 12 -> 7 | Alice 0 -> 5 | Bob 0 -> 0
+```
+
+The first attempt with approval fails because the gate holds only four
+tokens. The SDK rolls back the usage marker. The test adds eight tokens,
+bringing the gate to twelve. Only the matching call changes the three
+balances from there. A retry leaves Alice with five. Even a fresh approval
+for six cannot make a proof for five valid for six.
+
+### What this proves
+
+The [integration test](tests/groth16_proof/transfer.rs) runs the NeuroChain
+attestation contract, Groth16 verifier, test gate and Stellar Asset Contract
+in one local Soroban SDK ledger. It cryptographically verifies the
+[bundled proof](../fixtures/groth16_soroban_transfer.json). The gate consumes
+the owner's operation approval. The proof's audit nullifier stays unused.
+The [product quickstart](../../../docs/product_local_quickstart.md) shows
+the broader agent workflow and checks the public binding only.
 
 The public proof comes from the existing RISC Zero 3.1.0 host in custom input
 mode with the evaluator image used by the bundled approved proof. The

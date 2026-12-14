@@ -327,6 +327,8 @@ fn exact_owner_approval_transfers_once_and_rolls_back_on_token_failure() {
         Err(Ok(GateError::ApprovalUnavailable))
     );
     assert_eq!(state(operation), (0, 0, 0, None));
+    println!("Offline Soroban SDK | Buy credits for Alice with 5 test tokens");
+    println!("Proof supplied without owner approval -> blocked (ApprovalUnavailable)");
     assert_eq!(approve(operation, AMOUNT), Ok(Ok(())));
 
     let wrong_amount = AMOUNT + UNITS;
@@ -338,25 +340,31 @@ fn exact_owner_approval_transfers_once_and_rolls_back_on_token_failure() {
         Err(Ok(GateError::TokenTransferFailed))
     );
     assert_eq!(state(operation), (4 * unit, 0, 0, Some(false)));
+    println!("Only 4 tokens available -> transfer failed, approval still unused");
 
     mint(8 * unit);
+    let before = state(operation);
+    assert_eq!(before, (12 * unit, 0, 0, Some(false)));
     assert_eq!(approve(other_operation, wrong_amount), Ok(Ok(())));
     assert_eq!(
         execute(other_operation, wrong_amount, &recipient),
         Err(Ok(GateError::PlanMismatch))
     );
-    assert_eq!(state(other_operation), (12 * unit, 0, 0, Some(false)));
+    assert_eq!(state(other_operation), before);
+    println!("Separate approval for 6 with proof for 5 -> blocked (PlanMismatch)");
 
     assert_eq!(
         execute(operation, wrong_amount, &recipient),
         Err(Ok(GateError::PlanMismatch))
     );
-    assert_eq!(state(operation), (12 * unit, 0, 0, Some(false)));
+    assert_eq!(state(operation), before);
+    println!("Change 5 to 6 -> blocked (PlanMismatch)");
     assert_eq!(
         execute(operation, AMOUNT, &other_recipient),
         Err(Ok(GateError::PlanMismatch))
     );
-    assert_eq!(state(operation), (12 * unit, 0, 0, Some(false)));
+    assert_eq!(state(operation), before);
+    println!("Change Alice to Bob -> blocked (PlanMismatch)");
     assert_eq!(
         token.try_transfer(&gate_id, &recipient, &i128::from(AMOUNT)),
         Err(Ok(Error::from_type_and_code(
@@ -364,9 +372,12 @@ fn exact_owner_approval_transfers_once_and_rolls_back_on_token_failure() {
             xdr::ScErrorCode::InvalidAction,
         )))
     );
-    assert_eq!(state(operation), (12 * unit, 0, 0, Some(false)));
+    assert_eq!(state(operation), before);
+    println!("Direct transfer without gate authorization -> blocked");
     assert_eq!(execute(operation, AMOUNT, &recipient), Ok(Ok(())));
-    assert_eq!(state(operation), (7 * unit, 5 * unit, 0, Some(true)));
+    let after = state(operation);
+    assert_eq!(after, (7 * unit, 5 * unit, 0, Some(true)));
+    println!("Matching Groth16 proof and owner approval -> transferred 5 to Alice once");
     assert_eq!(
         execute(operation, AMOUNT, &recipient),
         Err(Ok(GateError::ApprovalUsed))
@@ -375,7 +386,17 @@ fn exact_owner_approval_transfers_once_and_rolls_back_on_token_failure() {
         approve(operation, AMOUNT),
         Err(Ok(GateError::ApprovalExists))
     );
-    assert_eq!(state(operation), (7 * unit, 5 * unit, 0, Some(true)));
+    assert_eq!(state(operation), after);
+    println!("Reuse approval -> blocked (ApprovalUsed)");
     let attestation = NeuroChainZkGuardrailClient::new(&env, &guardrail);
     assert!(!attestation.is_consumed(&BytesN::from_array(&env, &journal.audit_nullifier)));
+    println!(
+        "Balances | gate {} -> {} | Alice {} -> {} | Bob {} -> {}",
+        before.0 / unit,
+        after.0 / unit,
+        before.1 / unit,
+        after.1 / unit,
+        before.2 / unit,
+        after.2 / unit
+    );
 }
