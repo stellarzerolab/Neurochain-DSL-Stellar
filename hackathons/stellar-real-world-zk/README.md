@@ -288,6 +288,48 @@ rejects the legacy selector, an altered journal, a mismatched evaluator image,
 and replay within one image. The Protocol 26 localnet runner reproduces the
 historical stack using its archived receipts and WASM hashes.
 
+### Rebuild the evaluator used in the bundled receipts
+
+The current receipts use evaluator image ID
+`1c3b5ba42c66008b54debeab6dd46fd3d84d90f91f0a6ba9a34ea3782847abe1`.
+The guest's loadable data contains absolute Rust source paths. Compiling out
+of a different checkout or Cargo registry path can change the image ID even
+when the source and lockfiles match.
+
+The offline reproduction on Ubuntu/WSL x86-64 used Git-archived ZK sources,
+Cargo 1.96.0, RISC Zero Rust 1.94.1 (`06e01cb0d`), its C++ toolchain
+2024.1.5, and `r0vm` 3.1.0. It mapped the archived ZK source tree to the
+same absolute path as the original fixture build, with the same Cargo registry
+source path. Those paths are build inputs. Record them with the toolchain
+versions when producing receipts.
+
+On the fixture-build machine, set `archive_root` to the extracted Git archive's
+ZK source root, `zk_root` to the original absolute ZK source path, and `target`
+to an absolute, empty build-output directory. Run from the repository root
+with the original Cargo cache available under `HOME`. The original source
+directory must exist as a mount point. Use a private mount and network namespace
+and put the pinned `r0vm` and Cargo 1.96.0 in `PATH` first:
+
+```bash
+unshare --user --map-root-user --mount --net bash -euc '
+  mount --bind "$1" "$2"
+  cd "$2/risc0"
+  exec env -i HOME="$HOME" PATH="$PATH" RUSTUP_TOOLCHAIN=stable-x86_64-unknown-linux-gnu \
+    RISC0_BUILD_LOCKED=1 CARGO_INCREMENTAL=0 CARGO_NET_OFFLINE=true \
+    cargo build --offline --locked --target-dir "$3" -p neurochain-zk-risc0-methods
+' -- "$archive_root" "$zk_root" "$target"
+program="$target/riscv-guest/neurochain-zk-risc0-methods/neurochain-zk-risc0-guest/riscv32im-risc0-zkvm-elf/release/neurochain-zk-risc0-guest.bin"
+python3 hackathons/stellar-real-world-zk/scripts/check_evaluator_image.py "$program"
+```
+
+Use the pinned `r0vm` in `PATH` or pass it with `--r0vm`. The two
+independent builds at the original path produced the same program SHA-256
+`f8268ca13dcffb6af6bd2f69452c67bdc61806116886f8f2618d9aa480de4b71`.
+The check computes the program's image ID and compares it with all three
+bundled receipts. It does not generate a proof or call Stellar. Treat a
+different image ID as a separate evaluator. A rollout still requires a
+replay boundary covering both evaluator images.
+
 For a caller-selected typed ActionPlan and private policy, use the private-file
 mode instead of editing host source:
 

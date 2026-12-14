@@ -66,6 +66,11 @@ steps.
 
 ## Advanced Evidence: ZK
 
+**[Try the five-minute Soroban walkthrough](hackathons/stellar-real-world-zk/soroban/README.md#offline-one-time-transfer-test).**
+An agent requests five test tokens for Alice. What if it changes the amount,
+swaps the recipient or tries again? One offline SDK test verifies a Groth16
+proof and shows which transfer changed the balances. No wallet is needed.
+
 The repository now includes **NeuroChain ZK Guardrail Attestation**, a complete
 RISC Zero and Soroban proof path for private owner policies:
 

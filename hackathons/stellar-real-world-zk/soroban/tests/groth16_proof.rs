@@ -8,6 +8,9 @@ use risc0_router::{RiscZeroVerifierRouter, RiscZeroVerifierRouterClient};
 use serde::Deserialize;
 use soroban_sdk::{testutils::Address as _, Address, Bytes, BytesN, Env};
 
+#[path = "groth16_proof/transfer.rs"]
+mod transfer;
+
 const CURRENT_SELECTOR: [u8; 4] = [0xe7, 0x1e, 0x66, 0x20];
 
 #[derive(Deserialize)]
