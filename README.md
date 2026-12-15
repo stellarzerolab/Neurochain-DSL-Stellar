@@ -8,6 +8,8 @@ This repository contains the Stellar integration layer for NeuroChain DSL.
 
 ## Start Here: Offline Product Path
 
+[Try the offline Soroban transfer test](hackathons/stellar-real-world-zk/soroban/README.md#offline-one-time-transfer-test).
+
 Run the whole local product path before choosing an integration surface:
 
 A fresh clone needs Rust/Cargo and the locked Rust dependencies in the local
