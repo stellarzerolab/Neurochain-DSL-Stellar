@@ -716,6 +716,11 @@ pub fn build_x402_challenge_store() -> Box<dyn X402ChallengeStore + Send> {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn open_file_store_for_test(path: PathBuf) -> Result<impl X402ChallengeStore, String> {
+    FileX402ChallengeStore::load(path)
+}
+
 pub fn now_unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

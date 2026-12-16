@@ -3570,6 +3570,72 @@ mod tests {
     }
 
     #[test]
+    fn facilitator_timeout_blocks_settlement_retry_after_file_store_reopen() {
+        let path = tempfile::tempdir().unwrap();
+        let state_path = path.path().join("x402.json");
+        let mut store = crate::x402_store::open_file_store_for_test(state_path.clone()).unwrap();
+        let challenge_id = store.create_challenge().unwrap().challenge_id;
+        let config = authenticated_test_config();
+        let request = official_verify_request();
+        let transport =
+            FakeFacilitatorTransport::failing_settle(X402FacilitatorTransportError::Timeout);
+        let verification = verify_with_capability_handshake(&config, &transport, &request).unwrap();
+        let request_digest = facilitator_request_digest(&request).unwrap();
+        assert!(matches!(
+            store
+                .record_verified_payment(&challenge_id, &request_digest)
+                .unwrap(),
+            crate::x402_store::X402RecordVerificationOutcome::Recorded(_)
+        ));
+
+        assert_eq!(
+            settle_after_verified_request(
+                &config,
+                &transport,
+                &mut store,
+                &challenge_id,
+                &request,
+                &verification,
+                &request,
+            ),
+            Err(X402FacilitatorTransportError::Timeout)
+        );
+        assert_eq!(
+            transport.calls.lock().unwrap().as_slice(),
+            ["supported", "verify", "settle"]
+        );
+        drop(store);
+
+        let persisted_state = std::fs::read(&state_path).unwrap();
+        let mut reopened = crate::x402_store::open_file_store_for_test(state_path.clone()).unwrap();
+        let X402SettlementInspection::Recorded(record) =
+            reopened.inspect_settlement(&challenge_id).unwrap()
+        else {
+            panic!("expected persisted settlement record");
+        };
+        assert_eq!(record.state, X402SettlementState::SettlementOutcomeUnknown);
+        assert_eq!(record.request_digest, request_digest);
+        assert_eq!(record.transaction_hash, None);
+
+        let retry_transport = FakeFacilitatorTransport::new();
+        assert!(matches!(
+            settle_after_verified_request(
+                &config,
+                &retry_transport,
+                &mut reopened,
+                &challenge_id,
+                &request,
+                &verification,
+                &request,
+            ),
+            Err(X402FacilitatorTransportError::Unavailable(message))
+                if message.contains("settlement_outcome_unknown")
+        ));
+        assert!(retry_transport.calls.lock().unwrap().is_empty());
+        assert_eq!(std::fs::read(&state_path).unwrap(), persisted_state);
+    }
+
+    #[test]
     fn facilitator_settle_fails_closed_before_transport_on_rejection_or_mismatch() {
         let config = X402FacilitatorConfig::validate(
             "https://channels.openzeppelin.com/x402/testnet",

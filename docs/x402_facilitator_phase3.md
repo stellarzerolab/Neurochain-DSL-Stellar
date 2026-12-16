@@ -112,6 +112,11 @@ This gate is not connected to the server runtime. The authenticated HTTP
 settlement transport exists behind it and is validated offline, but no default
 request path can call it.
 
+The offline Rust test uses a temporary file store and a simulated transport
+timeout. Reopening the store preserves the verified request digest and its
+unknown settlement outcome. A repeat through the gate makes no second
+transport call and leaves the stored record intact.
+
 ## Hosted Facilitator Validation
 
 The official Built on Stellar facilitator documents the testnet base URL as
