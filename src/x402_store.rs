@@ -480,10 +480,40 @@ impl X402ChallengeStore for UnavailableX402ChallengeStore {
 struct FileX402ChallengeStore {
     path: PathBuf,
     state: X402StellarState,
+    _ownership_lock: fs::File,
 }
 
 impl FileX402ChallengeStore {
     fn load(path: PathBuf) -> Result<Self, String> {
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            fs::create_dir_all(parent)
+                .map_err(|err| format!("x402 store mkdir failed at {}: {err}", parent.display()))?;
+        }
+
+        // The state file is replaced on each write, so lock a stable sidecar.
+        let lock_path = path.with_extension("json.lock");
+        let ownership_lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|err| {
+                format!(
+                    "x402 store lock open failed at {}: {err}",
+                    lock_path.display()
+                )
+            })?;
+        ownership_lock.try_lock().map_err(|err| {
+            format!(
+                "x402 store ownership lock failed at {}: {err}",
+                lock_path.display()
+            )
+        })?;
+
         let backup_path = path.with_extension("json.bak");
         let (mut state, recovered_from_backup) = match fs::read_to_string(&path) {
             Ok(raw) if raw.trim().is_empty() => (X402StellarState::default(), false),
@@ -542,7 +572,11 @@ impl FileX402ChallengeStore {
         }
         validate_loaded_state(&state, &path)?;
 
-        let store = Self { path, state };
+        let store = Self {
+            path,
+            state,
+            _ownership_lock: ownership_lock,
+        };
         if recovered_in_progress {
             store.persist()?;
         }
@@ -550,19 +584,6 @@ impl FileX402ChallengeStore {
     }
 
     fn persist(&self) -> Result<(), String> {
-        if let Some(parent) = self
-            .path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-        {
-            fs::create_dir_all(parent).map_err(|err| {
-                format!(
-                    "x402 store mkdir failed at {}: {err}",
-                    parent.to_string_lossy()
-                )
-            })?;
-        }
-
         let raw = serde_json::to_vec_pretty(&self.state)
             .map_err(|err| format!("x402 store serialize failed: {err}"))?;
         let tmp_path = self.path.with_extension("json.tmp");
@@ -833,14 +854,6 @@ mod tests {
         state
     }
 
-    fn temporary_store_path(name: &str) -> PathBuf {
-        env::temp_dir().join(format!(
-            "neurochain-x402-{name}-{}-{}.json",
-            std::process::id(),
-            now_unix_secs()
-        ))
-    }
-
     #[test]
     fn verified_payment_binding_is_idempotent_and_mismatch_fails_closed() {
         let mut state = state_with_challenge();
@@ -901,37 +914,57 @@ mod tests {
     }
 
     #[test]
-    fn uncertain_settlement_is_persisted_and_never_retried_automatically() {
-        let path = temporary_store_path("outcome-unknown");
-        let mut store = FileX402ChallengeStore {
-            path: path.clone(),
-            state: state_with_challenge(),
-        };
-        store.persist().unwrap();
+    fn file_store_excludes_second_process_and_recovers_interrupted_settlement() {
+        const CHILD_STORE_PATH: &str = "NEUROCHAIN_X402_TEST_CHILD_STORE_PATH";
+        if let Some(path) = env::var_os(CHILD_STORE_PATH) {
+            let error = FileX402ChallengeStore::load(path.into()).unwrap_err();
+            assert!(error.contains("ownership lock failed"), "{error}");
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x402.json");
+        let mut store = FileX402ChallengeStore::load(path.clone()).unwrap();
+        let challenge_id = store.create_challenge().unwrap().challenge_id;
         store
-            .record_verified_payment("x402s0001", DIGEST_A)
+            .record_verified_payment(&challenge_id, DIGEST_A)
             .unwrap();
         assert!(matches!(
-            store.begin_settlement("x402s0001", DIGEST_A).unwrap(),
+            store.begin_settlement(&challenge_id, DIGEST_A).unwrap(),
             X402BeginSettlementOutcome::Started(_)
         ));
 
+        let persisted = fs::read(&path).unwrap();
+        let child = std::process::Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "x402_store::tests::file_store_excludes_second_process_and_recovers_interrupted_settlement",
+            ])
+            .env(CHILD_STORE_PATH, &path)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        let stderr = String::from_utf8_lossy(&child.stderr);
+        assert!(
+            child.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{stderr}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), persisted);
+
         drop(store);
-        let mut recovered = FileX402ChallengeStore::load(path.clone()).unwrap();
-        let record = match recovered.inspect_settlement("x402s0001").unwrap() {
+        let mut recovered = FileX402ChallengeStore::load(path).unwrap();
+        let record = match recovered.inspect_settlement(&challenge_id).unwrap() {
             X402SettlementInspection::Recorded(record) => record,
             other => panic!("expected recovered settlement record, got {other:?}"),
         };
         assert_eq!(record.state, X402SettlementState::SettlementOutcomeUnknown);
         assert!(matches!(
-            recovered.begin_settlement("x402s0001", DIGEST_A).unwrap(),
+            recovered.begin_settlement(&challenge_id, DIGEST_A).unwrap(),
             X402BeginSettlementOutcome::Blocked(X402SettlementRecord {
                 state: X402SettlementState::SettlementOutcomeUnknown,
                 ..
             })
         ));
-
-        fs::remove_file(path).unwrap();
     }
 
     #[test]

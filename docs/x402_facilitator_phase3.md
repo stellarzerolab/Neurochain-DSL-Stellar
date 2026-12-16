@@ -91,11 +91,13 @@ store that was left in `settlement_in_progress` after a process stop performs
 the same fail-closed recovery. Successful completion alone marks the challenge
 finalized and stores a bounded Stellar transaction hash.
 
-The state transition and file persistence happen while the server owns the
-single challenge-store mutex. The current file store is therefore a
-single-process policy; running multiple server processes against one state file
-is unsupported until a storage backend with cross-process transactions is
-introduced.
+The challenge state file has one writer. The server holds an exclusive OS lock
+on a companion file for the lifetime of the store (for example,
+`x402.json.lock` for `x402.json`). A second process receives
+`state_unavailable` before it reads, recovers, or updates state. The lock
+releases when the owner closes the store or exits. Keep the companion file in
+place while the store is in use. Multiple active writers still require a
+transactional backend.
 
 `src/x402_audit.rs` provides a settlement audit event format containing only
 the audit and challenge identifiers, request digest, timestamps, state, and an
