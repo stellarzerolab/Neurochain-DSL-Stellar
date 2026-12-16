@@ -28,7 +28,7 @@ pub(crate) struct Config {
     pub(crate) verifier: Address,
 }
 
-#[contracttype]
+#[contracttype(export = true)]
 #[derive(Clone)]
 pub(crate) struct TransferScope {
     pub(crate) token: Address,
@@ -62,7 +62,7 @@ pub(crate) enum Key {
     Approval(u64),
 }
 
-#[contracterror]
+#[contracterror(export = true)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub(crate) enum GateError {
