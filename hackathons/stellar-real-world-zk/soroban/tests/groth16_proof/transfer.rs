@@ -1,9 +1,10 @@
 use std::rc::Rc;
 
 use super::{decode_digest, decode_hex, register_guardrail, Groth16Fixture};
-use groth16_verifier::RiscZeroGroth16Verifier;
+use groth16_verifier::{RiscZeroGroth16Verifier, RiscZeroGroth16VerifierClient};
 use neurochain_zk_guardrail_contract::{PublicJournal, TypedActionPlan, TypedArg, TypedValue};
 use neurochain_zk_guardrail_soroban::{NeuroChainZkGuardrailClient, NextStep};
+use risc0_router::{RiscZeroVerifierRouter, RiscZeroVerifierRouterClient};
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype,
     testutils::{
@@ -342,8 +343,13 @@ fn exact_owner_approval_transfers_once_and_rolls_back_on_token_failure() {
             .expect("public baseline proof fixture");
     assert_eq!(fixture.image_id_hex, existing.image_id_hex);
     let image_id = BytesN::from_array(&env, &decode_digest(&existing.image_id_hex));
-    let verifier = env.register(RiscZeroGroth16Verifier, ());
-    let guardrail = register_guardrail(&env, verifier, image_id, &journal);
+    let verifier_id = env.register(RiscZeroGroth16Verifier, ());
+    let selector = RiscZeroGroth16VerifierClient::new(&env, &verifier_id).selector();
+    assert_eq!(selector.to_array(), super::CURRENT_SELECTOR);
+    let router_owner = Address::generate(&env);
+    let router_id = env.register(RiscZeroVerifierRouter, (&router_owner,));
+    let router = RiscZeroVerifierRouterClient::new(&env, &router_id);
+    let guardrail = register_guardrail(&env, router_id.clone(), image_id, &journal);
 
     let owner = Address::generate(&env);
     let admin = Address::generate(&env);
@@ -457,6 +463,26 @@ fn exact_owner_approval_transfers_once_and_rolls_back_on_token_failure() {
     let other_operation = 2;
     let unit = i128::from(UNITS);
     mint(&token_id, 4 * unit);
+    assert_eq!(
+        execute(operation, AMOUNT, &recipient),
+        Err(Ok(GateError::EvidenceRejected))
+    );
+    assert_eq!(state(operation), (4 * unit, 0, 0, Some(false)));
+    println!("No verifier route for the proof -> blocked, approval still unused");
+
+    router
+        .mock_auths(&[MockAuth {
+            address: &router_owner,
+            invoke: &MockAuthInvoke {
+                contract: &router_id,
+                fn_name: "add_verifier",
+                args: (&selector, &verifier_id).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .add_verifier(&selector, &verifier_id);
+    assert_eq!(router.get_verifier_by_selector(&selector), verifier_id);
+
     assert_eq!(
         execute(operation, AMOUNT, &recipient),
         Err(Ok(GateError::TokenTransferFailed))

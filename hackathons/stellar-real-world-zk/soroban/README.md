@@ -91,6 +91,7 @@ Alice and Bob are labels for two local test addresses.
 ```text
 Offline Soroban SDK | Buy credits for Alice with 5 test tokens
 Proof supplied without owner approval -> blocked (ApprovalUnavailable)
+No verifier route for the proof -> blocked, approval still unused
 Only 4 tokens available -> transfer failed, approval still unused
 Same symbol, different token contract -> blocked (TokenMismatch)
 Same call on another network -> blocked (NetworkMismatch)
@@ -106,9 +107,10 @@ After SDK restoration -> replay and reapproval blocked
 Balances | gate 12 -> 7 | Alice 0 -> 5 | Bob 0 -> 0
 ```
 
-The first attempt with approval fails because the gate holds only four
-tokens. The SDK rolls back the usage marker. The test adds eight tokens,
-bringing the gate to twelve. Only the matching call changes the three
+With owner approval in place, the gate rejects the proof until the router has
+a verifier for its selector. The next attempt fails because the gate holds
+only four tokens. The SDK rolls back the usage marker. The test adds eight
+tokens, bringing the gate to twelve. Only the matching call changes the three
 balances from there. Both same-symbol tokens have funds and an Alice trustline.
 The mismatched token and network attempts preserve both balances and leave the
 approval unused. A retry leaves Alice with five. Even a fresh approval for six
@@ -117,8 +119,9 @@ cannot make a proof for five valid for six.
 ### What this proves
 
 The [integration test](tests/groth16_proof/transfer.rs) runs the NeuroChain
-attestation contract, Groth16 verifier, test gate and Stellar Asset Contract
-in one local Soroban SDK ledger. It cryptographically verifies the
+attestation contract, RISC Zero verifier router, patched Groth16 verifier,
+test gate and Stellar Asset Contract in one local Soroban SDK ledger.
+The router maps selector `e71e6620` to the verifier, which checks the
 [bundled proof](../fixtures/groth16_soroban_transfer.json). The gate consumes
 the owner's operation approval. The proof's audit nullifier stays unused.
 The [product quickstart](../../../docs/product_local_quickstart.md) shows
