@@ -6,7 +6,10 @@ use neurochain_zk_guardrail_soroban::{
 use risc0_interface::VerifierError;
 use risc0_router::{RiscZeroVerifierRouter, RiscZeroVerifierRouterClient};
 use serde::Deserialize;
-use soroban_sdk::{testutils::Address as _, Address, Bytes, BytesN, Env};
+use soroban_sdk::{
+    testutils::{Address as _, Register},
+    Address, Bytes, BytesN, Env,
+};
 
 #[path = "groth16_proof/transfer.rs"]
 mod transfer;
@@ -38,9 +41,25 @@ fn register_guardrail(
     image_id: BytesN<32>,
     journal: &PublicJournal,
 ) -> Address {
+    register_guardrail_contract(
+        env,
+        NeuroChainZkGuardrail,
+        verifier_router,
+        image_id,
+        journal,
+    )
+}
+
+fn register_guardrail_contract(
+    env: &Env,
+    contract: impl Register,
+    verifier_router: Address,
+    image_id: BytesN<32>,
+    journal: &PublicJournal,
+) -> Address {
     let owner = Address::generate(env);
     env.register(
-        NeuroChainZkGuardrail,
+        contract,
         (
             owner,
             verifier_router,

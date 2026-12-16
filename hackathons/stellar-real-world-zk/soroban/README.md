@@ -80,7 +80,7 @@ Git revision offline, the cache is incomplete. You can still read the example
 below. No wallet, Stellar CLI, local network or live tokens are needed.
 
 ```sh
-cargo test --offline --locked --quiet --release --manifest-path hackathons/stellar-real-world-zk/soroban/Cargo.toml --test groth16_proof transfer:: -- --show-output
+cargo test --offline --locked --quiet --release --manifest-path hackathons/stellar-real-world-zk/soroban/Cargo.toml --test groth16_proof transfer::exact_owner_approval_transfers_once_and_rolls_back_on_token_failure -- --show-output
 ```
 
 ### 3. Check who got paid
@@ -136,8 +136,8 @@ and asset use those same values. The proof fixture contains only the public
 seal and journal metadata. See [the evaluator reproduction procedure](../README.md#rebuild-the-evaluator-used-in-the-bundled-receipts)
 to recover the matching guest ELF.
 
-Owner authorization uses a call-specific Soroban SDK mock. The gate is
-compiled only for this native SDK test. The proof binds the gate and token
+Owner authorization uses a call-specific Soroban SDK mock. The transfer gate
+is isolated from the product runtime. The proof binds the gate and token
 symbol. The separate approval pins the token contract and network. The test
 changes the SDK ledger's network ID to verify rejection.
 
@@ -145,6 +145,17 @@ The test also reloads the ledger snapshot in a fresh SDK environment before
 approval expiry. A separate check advances beyond the persistent approval's
 TTL and tests replay and reapproval after SDK restoration. Deployment, real
 signatures and network-level archival and restoration still need validation.
+
+To run the same checks with all four contracts compiled to WASM, run the
+offline build with the installed `wasm32v1-none` target and the locked crates
+already in Cargo's cache. The build reuses the native test gate source,
+imports the attestation contract's compiled ABI and reports the four hashes.
+
+```powershell
+& hackathons/stellar-real-world-zk/scripts/build_soroban_pilot_wasm.ps1
+$env:NEUROCHAIN_SOROBAN_PILOT_WASM_DIR = (Resolve-Path hackathons/stellar-real-world-zk/soroban/target/wasm32v1-none/release).Path
+cargo test --offline --locked --release --manifest-path hackathons/stellar-real-world-zk/soroban/Cargo.toml --test groth16_proof transfer_verifies_through_compiled_wasm_chain -- --ignored --show-output
+```
 
 Persistent nullifier and instance entries are extended to the network maximum
 TTL whenever they are accessed. A deployment intended to preserve replay

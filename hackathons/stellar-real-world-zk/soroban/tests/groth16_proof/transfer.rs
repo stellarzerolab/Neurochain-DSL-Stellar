@@ -1,248 +1,29 @@
 use std::rc::Rc;
 
-use super::{decode_digest, decode_hex, register_guardrail, Groth16Fixture};
+use super::{decode_digest, decode_hex, register_guardrail_contract, Groth16Fixture};
 use groth16_verifier::{RiscZeroGroth16Verifier, RiscZeroGroth16VerifierClient};
-use neurochain_zk_guardrail_contract::{PublicJournal, TypedActionPlan, TypedArg, TypedValue};
-use neurochain_zk_guardrail_soroban::{NeuroChainZkGuardrailClient, NextStep};
+use neurochain_zk_guardrail_contract::PublicJournal;
+use neurochain_zk_guardrail_soroban::{NeuroChainZkGuardrail, NeuroChainZkGuardrailClient};
 use risc0_router::{RiscZeroVerifierRouter, RiscZeroVerifierRouterClient};
 use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype,
     testutils::{
         storage::Persistent as _, Address as _, EnvTestConfig, Ledger as _, MockAuth,
-        MockAuthInvoke, StellarAssetContract,
+        MockAuthInvoke, Register, StellarAssetContract,
     },
     token::{StellarAssetClient, TokenClient},
     xdr, Address, Bytes, BytesN, Env, Error, IntoVal,
+};
+
+#[path = "transfer_gate.rs"]
+mod transfer_gate;
+use transfer_gate::{
+    Approval, Config, GateError, Key, LocalTransferGate, LocalTransferGateClient, TransferScope,
 };
 
 const PLAN_CONTRACT: &str = "CDLFA6FCYHI7RN3MMTQJV5TUKEYECQJAUE74HD5ZJM4NXMHCN4OJLZ2P";
 const RECIPIENT: &str = "GCAL4PIFKWOIFO6YT4T7TSSES7SJCWV7HN7XAUTNFFSGQK74RFUSAJBX";
 const UNITS: u64 = 10_000_000;
 const AMOUNT: u64 = 5 * UNITS;
-
-#[contracttype]
-#[derive(Clone)]
-struct Config {
-    owner: Address,
-    token: Address,
-    verifier: Address,
-}
-
-#[contracttype]
-#[derive(Clone)]
-struct TransferScope {
-    token: Address,
-    network_id: BytesN<32>,
-}
-
-impl TransferScope {
-    fn check(&self, env: &Env, configured_token: &Address) -> Result<(), GateError> {
-        if self.token != *configured_token {
-            return Err(GateError::TokenMismatch);
-        }
-        if self.network_id != env.ledger().network_id() {
-            return Err(GateError::NetworkMismatch);
-        }
-        Ok(())
-    }
-}
-
-#[contracttype]
-#[derive(Clone)]
-struct Approval {
-    scope: TransferScope,
-    plan_hash: BytesN<32>,
-    valid_until: u32,
-    used: bool,
-}
-
-#[contracttype]
-enum Key {
-    Config,
-    Approval(u64),
-}
-
-#[contracterror]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u32)]
-enum GateError {
-    InvalidPlan = 1,
-    ApprovalExists = 2,
-    ApprovalUnavailable = 3,
-    ApprovalUsed = 4,
-    EvidenceRejected = 5,
-    PlanMismatch = 6,
-    TokenTransferFailed = 7,
-    TokenMismatch = 8,
-    NetworkMismatch = 9,
-}
-
-// Test-only adapter for a purchase_credits ActionPlan. This contract holds
-// the local tokens and has a fixed token and verifier for its lifetime.
-#[contract]
-struct LocalTransferGate;
-
-#[contractimpl]
-impl LocalTransferGate {
-    pub fn __constructor(env: Env, owner: Address, token: Address, verifier: Address) {
-        env.storage().instance().set(
-            &Key::Config,
-            &Config {
-                owner,
-                token,
-                verifier,
-            },
-        );
-    }
-
-    pub fn approve(
-        env: Env,
-        operation: u64,
-        scope: TransferScope,
-        amount: u64,
-        recipient: Address,
-        valid_until: u32,
-    ) -> Result<(), GateError> {
-        let config: Config = env.storage().instance().get(&Key::Config).unwrap();
-        config.owner.require_auth();
-        scope.check(&env, &config.token)?;
-        let ttl = env.storage().max_ttl();
-        let now = env.ledger().sequence();
-        if valid_until < now || valid_until > now.saturating_add(ttl) {
-            return Err(GateError::ApprovalUnavailable);
-        }
-        let storage = env.storage().persistent();
-        let key = Key::Approval(operation);
-        if storage.has(&key) {
-            return Err(GateError::ApprovalExists);
-        }
-        let approval = Approval {
-            scope,
-            plan_hash: plan_hash(&env, &config.token, amount, &recipient)?,
-            valid_until,
-            used: false,
-        };
-        storage.set(&key, &approval);
-        storage.extend_ttl(&key, ttl, ttl);
-        Ok(())
-    }
-
-    pub fn purchase_credits(
-        env: Env,
-        operation: u64,
-        token: Address,
-        amount: u64,
-        recipient: Address,
-        seal: Bytes,
-        journal: Bytes,
-    ) -> Result<(), GateError> {
-        let storage = env.storage().persistent();
-        let key = Key::Approval(operation);
-        let mut approval: Approval = storage.get(&key).ok_or(GateError::ApprovalUnavailable)?;
-        if approval.used {
-            return Err(GateError::ApprovalUsed);
-        }
-        if env.ledger().sequence() > approval.valid_until {
-            return Err(GateError::ApprovalUnavailable);
-        }
-        let config: Config = env.storage().instance().get(&Key::Config).unwrap();
-        // The v1 proof binds the gate and asset symbol. The owner's separate
-        // approval pins the actual asset contract and the host network.
-        approval.scope.check(&env, &config.token)?;
-        if token != approval.scope.token {
-            return Err(GateError::TokenMismatch);
-        }
-        let plan_hash = plan_hash(&env, &config.token, amount, &recipient)?;
-        if approval.plan_hash != plan_hash {
-            return Err(GateError::PlanMismatch);
-        }
-        let verifier = NeuroChainZkGuardrailClient::new(&env, &config.verifier);
-        let Ok(Ok(evidence)) = verifier.try_verify(&seal, &journal) else {
-            return Err(GateError::EvidenceRejected);
-        };
-        if evidence.next_step != NextStep::EligibleForSeparateApprovalFlow {
-            return Err(GateError::EvidenceRejected);
-        }
-        if evidence.action_plan_hash != plan_hash {
-            return Err(GateError::PlanMismatch);
-        }
-
-        // The Soroban host must roll back this write if the token call fails.
-        approval.used = true;
-        storage.set(&key, &approval);
-        match TokenClient::new(&env, &config.token).try_transfer(
-            &env.current_contract_address(),
-            &recipient,
-            &i128::from(amount),
-        ) {
-            Ok(Ok(())) => Ok(()),
-            _ => Err(GateError::TokenTransferFailed),
-        }
-    }
-
-    pub fn approval_used(env: Env, operation: u64) -> Option<bool> {
-        env.storage()
-            .persistent()
-            .get::<_, Approval>(&Key::Approval(operation))
-            .map(|approval| approval.used)
-    }
-}
-
-fn plan_hash(
-    env: &Env,
-    token: &Address,
-    amount: u64,
-    recipient: &Address,
-) -> Result<BytesN<32>, GateError> {
-    if amount == 0 {
-        return Err(GateError::InvalidPlan);
-    }
-    let contract = env.current_contract_address().to_string();
-    let recipient = recipient.to_string();
-    let asset = TokenClient::new(env, token).symbol();
-    let mut contract_bytes = [0; 56];
-    let mut recipient_bytes = [0; 56];
-    if contract.len() != 56 || recipient.len() != 56 {
-        return Err(GateError::InvalidPlan);
-    }
-    let mut asset_bytes = vec![0; asset.len() as usize];
-    contract.copy_into_slice(&mut contract_bytes);
-    recipient.copy_into_slice(&mut recipient_bytes);
-    asset.copy_into_slice(&mut asset_bytes);
-    let plan = TypedActionPlan {
-        schema_version: 1,
-        intent_label: "ContractInvoke",
-        action_kind: "soroban_contract_invoke",
-        contract_id: std::str::from_utf8(&contract_bytes).map_err(|_| GateError::InvalidPlan)?,
-        function: "purchase_credits",
-        args: &[
-            TypedArg {
-                name: "amount",
-                value: TypedValue::U64(amount),
-            },
-            TypedArg {
-                name: "asset",
-                value: TypedValue::Symbol(
-                    std::str::from_utf8(&asset_bytes).map_err(|_| GateError::InvalidPlan)?,
-                ),
-            },
-            TypedArg {
-                name: "recipient",
-                value: TypedValue::Address(
-                    std::str::from_utf8(&recipient_bytes).map_err(|_| GateError::InvalidPlan)?,
-                ),
-            },
-        ],
-        intent_confidence_bps: 9800,
-    };
-    let preimage = plan
-        .canonical_preimage()
-        .map_err(|_| GateError::InvalidPlan)?;
-    Ok(env
-        .crypto()
-        .sha256(&Bytes::from_slice(env, &preimage))
-        .into())
-}
 
 fn add_fixture_trustline(env: &Env, token: &StellarAssetContract, recipient: &Address) {
     let xdr::ScAddress::Account(account_id) = recipient.into() else {
@@ -275,15 +56,19 @@ fn add_fixture_trustline(env: &Env, token: &StellarAssetContract, recipient: &Ad
 
 // A restart while the approval is still valid must reject a second transfer
 // because the operation was spent, even before its expiry can block the call.
-fn assert_replay_blocked_after_restart(source: &Env, operation: u64, seal: &[u8], journal: &[u8]) {
+fn assert_replay_blocked_after_restart(
+    source: &Env,
+    operation: u64,
+    seal: &[u8],
+    journal: &[u8],
+    native_gate: bool,
+) {
     let mut env = Env::from_ledger_snapshot(source.to_ledger_snapshot());
     env.set_config(EnvTestConfig {
         capture_snapshot_at_drop: false,
     });
     let gate_id = Address::from_str(&env, PLAN_CONTRACT);
     let recipient = Address::from_str(&env, RECIPIENT);
-    // Snapshots contain ledger entries. Reattach the native test contract
-    // with its saved config, without creating or editing any approval.
     let config: Config = env.as_contract(&gate_id, || {
         let approval: Approval = env
             .storage()
@@ -294,11 +79,15 @@ fn assert_replay_blocked_after_restart(source: &Env, operation: u64, seal: &[u8]
         assert!(approval.used);
         env.storage().instance().get(&Key::Config).unwrap()
     });
-    env.register_at(
-        &gate_id,
-        LocalTransferGate,
-        (&config.owner, &config.token, &config.verifier),
-    );
+    if native_gate {
+        // The snapshot includes WASM code but cannot carry a native contract.
+        // Reattach the native gate using its saved config.
+        env.register_at(
+            &gate_id,
+            LocalTransferGate,
+            (&config.owner, &config.token, &config.verifier),
+        );
+    }
     let gate = LocalTransferGateClient::new(&env, &gate_id);
     let token = TokenClient::new(&env, &config.token);
     assert_eq!(
@@ -319,6 +108,44 @@ fn assert_replay_blocked_after_restart(source: &Env, operation: u64, seal: &[u8]
 
 #[test]
 fn exact_owner_approval_transfers_once_and_rolls_back_on_token_failure() {
+    run_transfer_test(
+        RiscZeroGroth16Verifier,
+        RiscZeroVerifierRouter,
+        NeuroChainZkGuardrail,
+        LocalTransferGate,
+        true,
+    );
+}
+
+#[test]
+#[ignore = "requires locally built Soroban WASM binaries"]
+fn transfer_verifies_through_compiled_wasm_chain() {
+    let path = std::path::PathBuf::from(
+        std::env::var_os("NEUROCHAIN_SOROBAN_PILOT_WASM_DIR")
+            .expect("set NEUROCHAIN_SOROBAN_PILOT_WASM_DIR to the local build output"),
+    );
+    let verifier = std::fs::read(path.join("groth16_verifier.wasm")).expect("verifier WASM");
+    let router = std::fs::read(path.join("risc0_router.wasm")).expect("router WASM");
+    let attestation =
+        std::fs::read(path.join("neurochain_zk_guardrail_soroban.wasm")).expect("attestation WASM");
+    let gate =
+        std::fs::read(path.join("soroban_pilot_transfer_gate.wasm")).expect("pilot gate WASM");
+    run_transfer_test(
+        verifier.as_slice(),
+        router.as_slice(),
+        attestation.as_slice(),
+        gate.as_slice(),
+        false,
+    );
+}
+
+fn run_transfer_test(
+    verifier: impl Register,
+    router: impl Register,
+    attestation: impl Register,
+    transfer_gate: impl Register,
+    native_gate: bool,
+) {
     let env = Env::new_with_config(EnvTestConfig {
         capture_snapshot_at_drop: false,
     });
@@ -343,13 +170,14 @@ fn exact_owner_approval_transfers_once_and_rolls_back_on_token_failure() {
             .expect("public baseline proof fixture");
     assert_eq!(fixture.image_id_hex, existing.image_id_hex);
     let image_id = BytesN::from_array(&env, &decode_digest(&existing.image_id_hex));
-    let verifier_id = env.register(RiscZeroGroth16Verifier, ());
+    let verifier_id = env.register(verifier, ());
     let selector = RiscZeroGroth16VerifierClient::new(&env, &verifier_id).selector();
     assert_eq!(selector.to_array(), super::CURRENT_SELECTOR);
     let router_owner = Address::generate(&env);
-    let router_id = env.register(RiscZeroVerifierRouter, (&router_owner,));
+    let router_id = env.register(router, (&router_owner,));
     let router = RiscZeroVerifierRouterClient::new(&env, &router_id);
-    let guardrail = register_guardrail(&env, router_id.clone(), image_id, &journal);
+    let guardrail =
+        register_guardrail_contract(&env, attestation, router_id.clone(), image_id, &journal);
 
     let owner = Address::generate(&env);
     let admin = Address::generate(&env);
@@ -362,7 +190,7 @@ fn exact_owner_approval_transfers_once_and_rolls_back_on_token_failure() {
     add_fixture_trustline(&env, &token, &recipient);
     add_fixture_trustline(&env, &other_token, &recipient);
     let gate_id = Address::from_str(&env, PLAN_CONTRACT);
-    env.register_at(&gate_id, LocalTransferGate, (&owner, &token_id, &guardrail));
+    env.register_at(&gate_id, transfer_gate, (&owner, &token_id, &guardrail));
     let gate = LocalTransferGateClient::new(&env, &gate_id);
     let token = TokenClient::new(&env, &token_id);
     let other_token = TokenClient::new(&env, &other_token_id);
@@ -572,7 +400,7 @@ fn exact_owner_approval_transfers_once_and_rolls_back_on_token_failure() {
     let attestation = NeuroChainZkGuardrailClient::new(&env, &guardrail);
     assert!(!attestation.is_consumed(&BytesN::from_array(&env, &journal.audit_nullifier)));
 
-    assert_replay_blocked_after_restart(&env, operation, &raw_seal, &raw_journal);
+    assert_replay_blocked_after_restart(&env, operation, &raw_seal, &raw_journal, native_gate);
     println!("Reload ledger before approval expiry -> blocked (ApprovalUsed)");
 
     let expiring_operation = 3;
