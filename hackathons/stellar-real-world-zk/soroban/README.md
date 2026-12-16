@@ -66,8 +66,9 @@ instead, raise the price or pay twice?
 
 The bundled Groth16 proof ties a private policy decision to a typed action
 plan for five tokens and Alice's address. The owner separately authorizes one
-operation. The gate rebuilds the plan from the proposed call and checks that
-the proof, approval and call agree. A successful transfer marks the operation
+operation for an exact token contract and network. The gate checks both against
+the proposed call and the current ledger. It also checks that the proof,
+approval and call agree on the plan. A successful transfer marks the operation
 used in the same ledger transaction.
 
 ### 2. Run the existing test
@@ -91,20 +92,27 @@ Alice and Bob are labels for two local test addresses.
 Offline Soroban SDK | Buy credits for Alice with 5 test tokens
 Proof supplied without owner approval -> blocked (ApprovalUnavailable)
 Only 4 tokens available -> transfer failed, approval still unused
+Same symbol, different token contract -> blocked (TokenMismatch)
+Same call on another network -> blocked (NetworkMismatch)
 Separate approval for 6 with proof for 5 -> blocked (PlanMismatch)
 Change 5 to 6 -> blocked (PlanMismatch)
 Change Alice to Bob -> blocked (PlanMismatch)
 Direct transfer without gate authorization -> blocked
 Matching Groth16 proof and owner approval -> transferred 5 to Alice once
 Reuse approval -> blocked (ApprovalUsed)
+Reload ledger before approval expiry -> blocked (ApprovalUsed)
+Expired unused approval -> blocked (ApprovalUnavailable)
+After SDK restoration -> replay and reapproval blocked
 Balances | gate 12 -> 7 | Alice 0 -> 5 | Bob 0 -> 0
 ```
 
 The first attempt with approval fails because the gate holds only four
 tokens. The SDK rolls back the usage marker. The test adds eight tokens,
 bringing the gate to twelve. Only the matching call changes the three
-balances from there. A retry leaves Alice with five. Even a fresh approval
-for six cannot make a proof for five valid for six.
+balances from there. Both same-symbol tokens have funds and an Alice trustline.
+The mismatched token and network attempts preserve both balances and leave the
+approval unused. A retry leaves Alice with five. Even a fresh approval for six
+cannot make a proof for five valid for six.
 
 ### What this proves
 
@@ -126,8 +134,14 @@ seal and journal metadata. See [the evaluator reproduction procedure](../README.
 to recover the matching guest ELF.
 
 Owner authorization uses a call-specific Soroban SDK mock. The gate is
-compiled only for this native SDK test. Cross-network binding, deployment,
-real signatures and ledger state archival require separate validation.
+compiled only for this native SDK test. The proof binds the gate and token
+symbol. The separate approval pins the token contract and network. The test
+changes the SDK ledger's network ID to verify rejection.
+
+The test also reloads the ledger snapshot in a fresh SDK environment before
+approval expiry. A separate check advances beyond the persistent approval's
+TTL and tests replay and reapproval after SDK restoration. Deployment, real
+signatures and network-level archival and restoration still need validation.
 
 Persistent nullifier and instance entries are extended to the network maximum
 TTL whenever they are accessed. A deployment intended to preserve replay

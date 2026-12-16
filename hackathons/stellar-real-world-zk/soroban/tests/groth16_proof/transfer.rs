@@ -6,7 +6,10 @@ use neurochain_zk_guardrail_contract::{PublicJournal, TypedActionPlan, TypedArg,
 use neurochain_zk_guardrail_soroban::{NeuroChainZkGuardrailClient, NextStep};
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype,
-    testutils::{Address as _, EnvTestConfig, MockAuth, MockAuthInvoke, StellarAssetContract},
+    testutils::{
+        storage::Persistent as _, Address as _, EnvTestConfig, Ledger as _, MockAuth,
+        MockAuthInvoke, StellarAssetContract,
+    },
     token::{StellarAssetClient, TokenClient},
     xdr, Address, Bytes, BytesN, Env, Error, IntoVal,
 };
@@ -26,7 +29,27 @@ struct Config {
 
 #[contracttype]
 #[derive(Clone)]
+struct TransferScope {
+    token: Address,
+    network_id: BytesN<32>,
+}
+
+impl TransferScope {
+    fn check(&self, env: &Env, configured_token: &Address) -> Result<(), GateError> {
+        if self.token != *configured_token {
+            return Err(GateError::TokenMismatch);
+        }
+        if self.network_id != env.ledger().network_id() {
+            return Err(GateError::NetworkMismatch);
+        }
+        Ok(())
+    }
+}
+
+#[contracttype]
+#[derive(Clone)]
 struct Approval {
+    scope: TransferScope,
     plan_hash: BytesN<32>,
     valid_until: u32,
     used: bool,
@@ -49,6 +72,8 @@ enum GateError {
     EvidenceRejected = 5,
     PlanMismatch = 6,
     TokenTransferFailed = 7,
+    TokenMismatch = 8,
+    NetworkMismatch = 9,
 }
 
 // Test-only adapter for a purchase_credits ActionPlan. This contract holds
@@ -72,12 +97,14 @@ impl LocalTransferGate {
     pub fn approve(
         env: Env,
         operation: u64,
+        scope: TransferScope,
         amount: u64,
         recipient: Address,
         valid_until: u32,
     ) -> Result<(), GateError> {
         let config: Config = env.storage().instance().get(&Key::Config).unwrap();
         config.owner.require_auth();
+        scope.check(&env, &config.token)?;
         let ttl = env.storage().max_ttl();
         let now = env.ledger().sequence();
         if valid_until < now || valid_until > now.saturating_add(ttl) {
@@ -89,6 +116,7 @@ impl LocalTransferGate {
             return Err(GateError::ApprovalExists);
         }
         let approval = Approval {
+            scope,
             plan_hash: plan_hash(&env, &config.token, amount, &recipient)?,
             valid_until,
             used: false,
@@ -101,6 +129,7 @@ impl LocalTransferGate {
     pub fn purchase_credits(
         env: Env,
         operation: u64,
+        token: Address,
         amount: u64,
         recipient: Address,
         seal: Bytes,
@@ -116,6 +145,12 @@ impl LocalTransferGate {
             return Err(GateError::ApprovalUnavailable);
         }
         let config: Config = env.storage().instance().get(&Key::Config).unwrap();
+        // The v1 proof binds the gate and asset symbol. The owner's separate
+        // approval pins the actual asset contract and the host network.
+        approval.scope.check(&env, &config.token)?;
+        if token != approval.scope.token {
+            return Err(GateError::TokenMismatch);
+        }
         let plan_hash = plan_hash(&env, &config.token, amount, &recipient)?;
         if approval.plan_hash != plan_hash {
             return Err(GateError::PlanMismatch);
@@ -237,6 +272,50 @@ fn add_fixture_trustline(env: &Env, token: &StellarAssetContract, recipient: &Ad
         .expect("seed a local recipient trustline");
 }
 
+// A restart while the approval is still valid must reject a second transfer
+// because the operation was spent, even before its expiry can block the call.
+fn assert_replay_blocked_after_restart(source: &Env, operation: u64, seal: &[u8], journal: &[u8]) {
+    let mut env = Env::from_ledger_snapshot(source.to_ledger_snapshot());
+    env.set_config(EnvTestConfig {
+        capture_snapshot_at_drop: false,
+    });
+    let gate_id = Address::from_str(&env, PLAN_CONTRACT);
+    let recipient = Address::from_str(&env, RECIPIENT);
+    // Snapshots contain ledger entries. Reattach the native test contract
+    // with its saved config, without creating or editing any approval.
+    let config: Config = env.as_contract(&gate_id, || {
+        let approval: Approval = env
+            .storage()
+            .persistent()
+            .get(&Key::Approval(operation))
+            .unwrap();
+        assert!(env.ledger().sequence() <= approval.valid_until);
+        assert!(approval.used);
+        env.storage().instance().get(&Key::Config).unwrap()
+    });
+    env.register_at(
+        &gate_id,
+        LocalTransferGate,
+        (&config.owner, &config.token, &config.verifier),
+    );
+    let gate = LocalTransferGateClient::new(&env, &gate_id);
+    let token = TokenClient::new(&env, &config.token);
+    assert_eq!(
+        gate.try_purchase_credits(
+            &operation,
+            &config.token,
+            &AMOUNT,
+            &recipient,
+            &Bytes::from_slice(&env, seal),
+            &Bytes::from_slice(&env, journal),
+        ),
+        Err(Ok(GateError::ApprovalUsed))
+    );
+    assert_eq!(gate.approval_used(&operation), Some(true));
+    assert_eq!(token.balance(&gate_id), 7 * i128::from(UNITS));
+    assert_eq!(token.balance(&recipient), i128::from(AMOUNT));
+}
+
 #[test]
 fn exact_owner_approval_transfers_once_and_rolls_back_on_token_failure() {
     let env = Env::new_with_config(EnvTestConfig {
@@ -270,15 +349,26 @@ fn exact_owner_approval_transfers_once_and_rolls_back_on_token_failure() {
     let admin = Address::generate(&env);
     let token = env.register_stellar_asset_contract_v2(admin.clone());
     let token_id = token.address();
+    let other_token = env.register_stellar_asset_contract_v2(admin.clone());
+    let other_token_id = other_token.address();
     let recipient = Address::from_str(&env, RECIPIENT);
     let other_recipient = Address::generate(&env);
     add_fixture_trustline(&env, &token, &recipient);
+    add_fixture_trustline(&env, &other_token, &recipient);
     let gate_id = Address::from_str(&env, PLAN_CONTRACT);
     env.register_at(&gate_id, LocalTransferGate, (&owner, &token_id, &guardrail));
     let gate = LocalTransferGateClient::new(&env, &gate_id);
     let token = TokenClient::new(&env, &token_id);
+    let other_token = TokenClient::new(&env, &other_token_id);
     assert_eq!(token.decimals(), 7);
     assert_eq!(token.symbol(), soroban_sdk::String::from_str(&env, "aaa"));
+    assert_ne!(token_id, other_token_id);
+    assert_eq!(token.symbol(), other_token.symbol());
+    assert_eq!(token.decimals(), other_token.decimals());
+    let scope = TransferScope {
+        token: token_id.clone(),
+        network_id: env.ledger().network_id(),
+    };
 
     let state = |operation| {
         (
@@ -288,12 +378,18 @@ fn exact_owner_approval_transfers_once_and_rolls_back_on_token_failure() {
             gate.approval_used(&operation),
         )
     };
-    let mint = |amount: i128| {
-        StellarAssetClient::new(&env, &token_id)
+    let other_balances = || {
+        (
+            other_token.balance(&gate_id),
+            other_token.balance(&recipient),
+        )
+    };
+    let mint = |asset: &Address, amount: i128| {
+        StellarAssetClient::new(&env, asset)
             .mock_auths(&[MockAuth {
                 address: &admin,
                 invoke: &MockAuthInvoke {
-                    contract: &token_id,
+                    contract: asset,
                     fn_name: "mint",
                     args: (&gate_id, amount).into_val(&env),
                     sub_invokes: &[],
@@ -302,24 +398,31 @@ fn exact_owner_approval_transfers_once_and_rolls_back_on_token_failure() {
             .mint(&gate_id, &amount);
     };
     let execute = |operation, amount, recipient| {
-        gate.try_purchase_credits(&operation, &amount, recipient, &seal, &journal_bytes)
+        gate.try_purchase_credits(
+            &operation,
+            &token_id,
+            &amount,
+            recipient,
+            &seal,
+            &journal_bytes,
+        )
     };
     let operation = 1;
     let valid_until = env.ledger().sequence() + 10;
-    let approve = |operation, amount| {
+    let approve = |operation, scope: &TransferScope, amount, valid_until| {
         gate.mock_auths(&[MockAuth {
             address: &owner,
             invoke: &MockAuthInvoke {
                 contract: &gate_id,
                 fn_name: "approve",
-                args: (operation, amount, &recipient, valid_until).into_val(&env),
+                args: (operation, scope, amount, &recipient, valid_until).into_val(&env),
                 sub_invokes: &[],
             },
         }])
-        .try_approve(&operation, &amount, &recipient, &valid_until)
+        .try_approve(&operation, scope, &amount, &recipient, &valid_until)
     };
     assert!(matches!(
-        gate.try_approve(&operation, &AMOUNT, &recipient, &valid_until),
+        gate.try_approve(&operation, &scope, &AMOUNT, &recipient, &valid_until),
         Err(Err(_))
     ));
     assert_eq!(
@@ -329,12 +432,31 @@ fn exact_owner_approval_transfers_once_and_rolls_back_on_token_failure() {
     assert_eq!(state(operation), (0, 0, 0, None));
     println!("Offline Soroban SDK | Buy credits for Alice with 5 test tokens");
     println!("Proof supplied without owner approval -> blocked (ApprovalUnavailable)");
-    assert_eq!(approve(operation, AMOUNT), Ok(Ok(())));
+    let wrong_token = TransferScope {
+        token: other_token_id.clone(),
+        ..scope.clone()
+    };
+    assert_eq!(
+        approve(operation, &wrong_token, AMOUNT, valid_until),
+        Err(Ok(GateError::TokenMismatch))
+    );
+    let mut other_network = scope.network_id.to_array();
+    other_network[0] ^= 1;
+    let wrong_network = TransferScope {
+        network_id: BytesN::from_array(&env, &other_network),
+        ..scope.clone()
+    };
+    assert_eq!(
+        approve(operation, &wrong_network, AMOUNT, valid_until),
+        Err(Ok(GateError::NetworkMismatch))
+    );
+    assert_eq!(gate.approval_used(&operation), None);
+    assert_eq!(approve(operation, &scope, AMOUNT, valid_until), Ok(Ok(())));
 
     let wrong_amount = AMOUNT + UNITS;
     let other_operation = 2;
     let unit = i128::from(UNITS);
-    mint(4 * unit);
+    mint(&token_id, 4 * unit);
     assert_eq!(
         execute(operation, AMOUNT, &recipient),
         Err(Ok(GateError::TokenTransferFailed))
@@ -342,10 +464,42 @@ fn exact_owner_approval_transfers_once_and_rolls_back_on_token_failure() {
     assert_eq!(state(operation), (4 * unit, 0, 0, Some(false)));
     println!("Only 4 tokens available -> transfer failed, approval still unused");
 
-    mint(8 * unit);
+    mint(&token_id, 8 * unit);
+    mint(&other_token_id, 12 * unit);
     let before = state(operation);
     assert_eq!(before, (12 * unit, 0, 0, Some(false)));
-    assert_eq!(approve(other_operation, wrong_amount), Ok(Ok(())));
+    assert_eq!(other_balances(), (12 * unit, 0));
+    // Both assets are funded and have an Alice trustline. Only the contract
+    // address differs between the proposed call and the authorized call.
+    assert_eq!(
+        gate.try_purchase_credits(
+            &operation,
+            &other_token_id,
+            &AMOUNT,
+            &recipient,
+            &seal,
+            &journal_bytes,
+        ),
+        Err(Ok(GateError::TokenMismatch))
+    );
+    assert_eq!(state(operation), before);
+    assert_eq!(other_balances(), (12 * unit, 0));
+    println!("Same symbol, different token contract -> blocked (TokenMismatch)");
+
+    env.ledger().set_network_id(other_network);
+    assert_eq!(
+        execute(operation, AMOUNT, &recipient),
+        Err(Ok(GateError::NetworkMismatch))
+    );
+    env.ledger().set_network_id(scope.network_id.to_array());
+    assert_eq!(state(operation), before);
+    assert_eq!(other_balances(), (12 * unit, 0));
+    println!("Same call on another network -> blocked (NetworkMismatch)");
+
+    assert_eq!(
+        approve(other_operation, &scope, wrong_amount, valid_until),
+        Ok(Ok(()))
+    );
     assert_eq!(
         execute(other_operation, wrong_amount, &recipient),
         Err(Ok(GateError::PlanMismatch))
@@ -377,19 +531,66 @@ fn exact_owner_approval_transfers_once_and_rolls_back_on_token_failure() {
     assert_eq!(execute(operation, AMOUNT, &recipient), Ok(Ok(())));
     let after = state(operation);
     assert_eq!(after, (7 * unit, 5 * unit, 0, Some(true)));
+    assert_eq!(other_balances(), (12 * unit, 0));
     println!("Matching Groth16 proof and owner approval -> transferred 5 to Alice once");
     assert_eq!(
         execute(operation, AMOUNT, &recipient),
         Err(Ok(GateError::ApprovalUsed))
     );
     assert_eq!(
-        approve(operation, AMOUNT),
+        approve(operation, &scope, AMOUNT, valid_until),
         Err(Ok(GateError::ApprovalExists))
     );
     assert_eq!(state(operation), after);
     println!("Reuse approval -> blocked (ApprovalUsed)");
     let attestation = NeuroChainZkGuardrailClient::new(&env, &guardrail);
     assert!(!attestation.is_consumed(&BytesN::from_array(&env, &journal.audit_nullifier)));
+
+    assert_replay_blocked_after_restart(&env, operation, &raw_seal, &raw_journal);
+    println!("Reload ledger before approval expiry -> blocked (ApprovalUsed)");
+
+    let expiring_operation = 3;
+    assert_eq!(
+        approve(expiring_operation, &scope, AMOUNT, valid_until),
+        Ok(Ok(()))
+    );
+    let live_until = env.ledger().sequence()
+        + env.as_contract(&gate_id, || {
+            env.storage()
+                .persistent()
+                .get_ttl(&Key::Approval(operation))
+        });
+    assert!(live_until > valid_until);
+    env.ledger().set_sequence_number(valid_until + 1);
+    assert_eq!(
+        execute(expiring_operation, AMOUNT, &recipient),
+        Err(Ok(GateError::ApprovalUnavailable))
+    );
+    assert_eq!(gate.approval_used(&expiring_operation), Some(false));
+    assert_eq!(state(operation), after);
+    println!("Expired unused approval -> blocked (ApprovalUnavailable)");
+
+    // Advance past the persistent entry's actual TTL. The SDK host restores
+    // it on access. A fresh validity window cannot reopen this operation.
+    env.ledger().set_sequence_number(live_until + 1);
+    assert_eq!(gate.approval_used(&operation), Some(true));
+    let restored_ttl = env.as_contract(&gate_id, || {
+        env.storage()
+            .persistent()
+            .get_ttl(&Key::Approval(operation))
+    });
+    assert!(restored_ttl > 0);
+    assert_eq!(
+        execute(operation, AMOUNT, &recipient),
+        Err(Ok(GateError::ApprovalUsed))
+    );
+    assert_eq!(
+        approve(operation, &scope, AMOUNT, env.ledger().sequence() + 10),
+        Err(Ok(GateError::ApprovalExists))
+    );
+    assert_eq!(state(operation), after);
+    assert_eq!(other_balances(), (12 * unit, 0));
+    println!("After SDK restoration -> replay and reapproval blocked");
     println!(
         "Balances | gate {} -> {} | Alice {} -> {} | Bob {} -> {}",
         before.0 / unit,
