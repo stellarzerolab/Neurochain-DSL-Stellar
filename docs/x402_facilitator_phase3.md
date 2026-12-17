@@ -174,6 +174,26 @@ the expected address to the gate reaches `wrong_function_name`. Neither case
 calls a signer or settles a payment. The [Stellar exact scheme](https://github.com/x402-foundation/x402/blob/main/specs/schemes/exact/scheme_exact_stellar.md)
 requires a direct call to the token contract's `transfer` function.
 
+Run `node scripts/check-exact-contract-account.mjs` from the facilitator
+workspace for the direct-token alternative. The Soroban SDK runs the token
+transfer with a test payer contract that checks the public Groth16 proof and
+the owner's one-time approval as part of `__check_auth`. The test reuses the
+existing `purchase_credits` proof. Its approval maps that plan to the same
+asset, amount and recipient in the direct call. It rejects a changed amount,
+an invalid proof, and a replay with a fresh Soroban nonce. A balance error
+rolls back the approval marker.
+
+The script sends the successful host authorization and contract events to
+`ExactStellarScheme.verify` with in-process RPC responses and a synthetic fee
+estimate. Client-side credential construction, deployed WASM, network fees
+and settlement remain open.
+
+The root `x402_bazaar_paid_call` integration test also compares two cataloged
+MCP resources with identical payment terms. A settled grant in the test
+adapter authorizes the bound resource once. The other resource returns
+`payment_required` and leaves the grant available. The runtime binding from
+real settlement to the access gate is still open.
+
 ## Hosted Facilitator Validation
 
 The official Built on Stellar facilitator documents the testnet base URL as

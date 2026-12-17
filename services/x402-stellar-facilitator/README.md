@@ -100,6 +100,10 @@ After the TypeScript build, run
 submission recovery. The tests use temporary SQLite files and unsigned
 Stellar fixtures. For the separate Full Orbit comparison, run
 `node scripts/check-full-orbit-exact.mjs` with the pilot fixture present.
+Run `node scripts/check-exact-contract-account.mjs` for the direct-transfer
+experiment. It uses the cached, locked Soroban dependencies, passes the
+authorization and contract events from a local SDK run to the pinned
+verifier, and supplies RPC and fee responses in process.
 See [recovery and protocol boundaries](../../docs/x402_facilitator_phase3.md#offline-recovery-of-the-submitted-transaction).
 
 The local testnet adapter writes schema-v2 records beneath the ignored

@@ -14,6 +14,8 @@ use soroban_sdk::{
     xdr, Address, Bytes, BytesN, Env, Error, IntoVal,
 };
 
+#[path = "exact_account.rs"]
+mod exact_account;
 #[path = "transfer_gate.rs"]
 mod transfer_gate;
 use transfer_gate::{

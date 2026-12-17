@@ -67,6 +67,27 @@ impl BazaarPaidCallAccessGate for RecordingGate {
     }
 }
 
+struct OfflineSettledAccess {
+    call_digest: String,
+    consumed: bool,
+}
+
+impl BazaarPaidCallAccessGate for OfflineSettledAccess {
+    fn consume_settled_access(
+        &mut self,
+        binding: &BazaarPaidCallBinding,
+    ) -> BazaarPaidCallAccessDecision {
+        if binding.call_digest != self.call_digest {
+            return BazaarPaidCallAccessDecision::PaymentRequired;
+        }
+        if self.consumed {
+            return BazaarPaidCallAccessDecision::ReplayBlocked;
+        }
+        self.consumed = true;
+        BazaarPaidCallAccessDecision::Authorized
+    }
+}
+
 fn authority_value(result: &BazaarMcpPaidCallResult) -> Value {
     serde_json::to_value(result.authority).expect("serialize authority")
 }
@@ -179,6 +200,66 @@ fn settled_access_is_single_use_and_replay_fails_closed() {
     assert_no_authority(&second);
     assert_eq!(gate.bindings.len(), 2);
     assert_eq!(gate.bindings[0].call_digest, gate.bindings[1].call_digest);
+}
+
+#[test]
+fn settled_access_matches_only_the_paid_resource_with_identical_payment_terms() {
+    let first_resource = read_candidate("mcp_tool.json");
+    let mut second_resource = first_resource.clone();
+    second_resource.resource.url = "https://api.example.com/other-mcp".to_string();
+
+    let mut catalog = BazaarCatalog::default();
+    let first = catalog
+        .insert(first_resource, 1_723_000_001)
+        .unwrap()
+        .clone();
+    let second = catalog.insert(second_resource, 1_723_000_001).unwrap();
+    assert_eq!(first.payment, second.payment);
+    assert_eq!(first.input, second.input);
+
+    let request_a = fixture_arguments();
+    assert_eq!(request_a["resourceKey"], first.key.0);
+    let mut request_b = request_a.clone();
+    request_b["resourceKey"] = json!(second.key.0);
+    assert_ne!(request_a["resourceKey"], request_b["resourceKey"]);
+
+    // Capture the canonical call bindings while both requests are unpaid.
+    let mut recorder = RecordingGate::with([BazaarPaidCallAccessDecision::PaymentRequired; 2]);
+    for request in [&request_a, &request_b] {
+        let result =
+            execute_bazaar_mcp_paid_call(Some(&catalog), Some(&mut recorder), request.clone());
+        assert_eq!(result.code, "payment_required");
+        assert_no_authority(&result);
+    }
+    let [binding_a, binding_b] = recorder.bindings.as_slice() else {
+        panic!("both requests must reach the settled-access gate");
+    };
+    assert_eq!(binding_a.arguments_digest, binding_b.arguments_digest);
+    assert_eq!(binding_a.request_id, binding_b.request_id);
+    assert_ne!(binding_a.call_digest, binding_b.call_digest);
+
+    // Supply one settled grant via the trusted test adapter. Try B before A
+    // so the test cannot pass just because A already consumed the grant.
+    let mut gate = OfflineSettledAccess {
+        call_digest: binding_a.call_digest.clone(),
+        consumed: false,
+    };
+    let wrong = execute_bazaar_mcp_paid_call(Some(&catalog), Some(&mut gate), request_b);
+    assert_eq!(wrong.code, "payment_required");
+    assert_no_authority(&wrong);
+    assert!(!gate.consumed);
+
+    let right = execute_bazaar_mcp_paid_call(Some(&catalog), Some(&mut gate), request_a.clone());
+    assert_eq!(right.code, "service_call_authorized");
+    assert_eq!(right.data.as_ref(), Some(binding_a));
+    let mut expected = serde_json::to_value(BazaarPaidCallAuthority::default()).unwrap();
+    expected["serviceCallAllowed"] = json!(true);
+    assert_eq!(authority_value(&right), expected);
+    assert!(gate.consumed);
+
+    let replay = execute_bazaar_mcp_paid_call(Some(&catalog), Some(&mut gate), request_a);
+    assert_eq!(replay.code, "access_replay_blocked");
+    assert_no_authority(&replay);
 }
 
 #[test]

@@ -188,7 +188,7 @@ impl LocalTransferGate {
     }
 }
 
-fn plan_hash(
+pub(super) fn plan_hash(
     env: &Env,
     token: &Address,
     amount: u64,
