@@ -183,10 +183,18 @@ asset, amount and recipient in the direct call. It rejects a changed amount,
 an invalid proof, and a replay with a fresh Soroban nonce. A balance error
 rolls back the approval marker.
 
-The script sends the successful host authorization and contract events to
-`ExactStellarScheme.verify` with in-process RPC responses and a synthetic fee
-estimate. Client-side credential construction, deployed WASM, network fees
-and settlement remain open.
+The pinned `@x402/stellar 2.23.0` client's `createPaymentPayload` builds the
+direct `transfer` and reaches its `signAuthEntry` callback. Its default SDK
+path interprets the returned bytes as an Ed25519 signature and tries to
+decode the payer's contract address as a public key. It throws
+`invalid version byte. expected 48, got 16`.
+
+The locked Stellar SDK exposes a separate `authorizeEntry` callback that
+accepts a custom `signatureScVal`. With it the probe reproduces the local
+host authorization byte for byte. `ExactStellarScheme.verify` accepts this
+envelope and the successful host events with in-process RPC responses and
+a synthetic fee estimate. A client adapter, deployed WASM, network fees and
+settlement remain open.
 
 The root `x402_bazaar_paid_call` integration test also compares two cataloged
 MCP resources with identical payment terms. A settled grant in the test

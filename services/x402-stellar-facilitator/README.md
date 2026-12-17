@@ -103,7 +103,9 @@ Stellar fixtures. For the separate Full Orbit comparison, run
 Run `node scripts/check-exact-contract-account.mjs` for the direct-transfer
 experiment. It uses the cached, locked Soroban dependencies, passes the
 authorization and contract events from a local SDK run to the pinned
-verifier, and supplies RPC and fee responses in process.
+verifier, and supplies RPC and fee responses in process. It also checks
+where the stock x402 client stops and whether the Stellar SDK's custom
+authorization callback can recreate the successful host authorization.
 See [recovery and protocol boundaries](../../docs/x402_facilitator_phase3.md#offline-recovery-of-the-submitted-transaction).
 
 The local testnet adapter writes schema-v2 records beneath the ignored
