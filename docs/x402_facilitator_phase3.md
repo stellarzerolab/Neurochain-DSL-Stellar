@@ -174,8 +174,8 @@ the expected address to the gate reaches `wrong_function_name`. Neither case
 calls a signer or settles a payment. The [Stellar exact scheme](https://github.com/x402-foundation/x402/blob/main/specs/schemes/exact/scheme_exact_stellar.md)
 requires a direct call to the token contract's `transfer` function.
 
-Run `node scripts/check-exact-contract-account.mjs` from the facilitator
-workspace for the direct-token alternative. The Soroban SDK runs the token
+After the TypeScript build, run `node scripts/check-exact-contract-account.mjs`
+from the facilitator workspace. The Soroban SDK runs the direct token
 transfer with a test payer contract that checks the public Groth16 proof and
 the owner's one-time approval as part of `__check_auth`. The test reuses the
 existing `purchase_credits` proof. Its approval maps that plan to the same
@@ -189,12 +189,20 @@ path interprets the returned bytes as an Ed25519 signature and tries to
 decode the payer's contract address as a public key. It throws
 `invalid version byte. expected 48, got 16`.
 
-The locked Stellar SDK exposes a separate `authorizeEntry` callback that
-accepts a custom `signatureScVal`. With it the probe reproduces the local
-host authorization byte for byte. `ExactStellarScheme.verify` accepts this
-envelope and the successful host events with in-process RPC responses and
-a synthetic fee estimate. A client adapter, deployed WASM, network fees and
-settlement remain open.
+The experimental `OfflineStellarExactClient` implements x402's
+`SchemeNetworkClient`. It takes the trusted local approval scope, an
+unsigned recorded authorization entry, and the proof seal and journal.
+It checks the x402 terms and the recorded invocation against the approved
+testnet transfer before assembling the envelope. Stellar SDK
+`authorizeEntry` encodes the proof in the account's `signatureScVal`.
+
+The probe registers the adapter with the real x402 core client. Spend
+controls allow the test token at the approved maximum amount. The adapter
+reproduces the local host authorization byte for byte. The pinned
+`ExactStellarScheme.verify` accepts the payload with the successful host
+events, in-process RPC responses and a synthetic fee estimate. The local
+Soroban test account enforces the one-time approval. WASM deployment,
+network fees and settlement remain open.
 
 The root `x402_bazaar_paid_call` integration test also compares two cataloged
 MCP resources with identical payment terms. A settled grant in the test

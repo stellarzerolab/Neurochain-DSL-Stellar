@@ -4,14 +4,16 @@ import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
+import { OfflineStellarExactClient } from "../dist/src/offline-stellar-exact-client.js";
+
 // Use the same CommonJS SDK instance as the pinned verifier so the
 // in-process RPC responses replace its own transport methods.
 const require = createRequire(import.meta.url);
+const { x402Client } = require("@x402/core/client");
 const { ExactStellarScheme: ExactClient } = require("@x402/stellar/exact/client");
 const { ExactStellarScheme: ExactVerifier } = require("@x402/stellar/exact/facilitator");
 const {
-  Address, Horizon, Networks, SorobanDataBuilder, StrKey, authorizeEntry,
-  contract, rpc, scValToNative, xdr,
+  Address, Horizon, Networks, SorobanDataBuilder, StrKey, nativeToScVal, rpc, scValToNative, xdr,
 } = require("@stellar/stellar-sdk");
 
 const soroban = fileURLToPath(new URL(
@@ -128,42 +130,88 @@ try {
   assert.deepEqual(simulations, ["recording"]);
   console.log(`Stock Stellar exact client: ${clientError}`);
 
-  // The SDK exposes a custom authorization hook separately. Use it as a
-  // positive control with the same contract account, proof and invocation.
-  const assembled = await contract.AssembledTransaction.build({
-    contractId: asset,
-    method: "transfer",
-    args: transfer.args(),
-    networkPassphrase: Networks.TESTNET,
-    rpcUrl: "https://offline.invalid",
-    parseResultXdr: (value) => value,
+  const { seal, journal } = scValToNative(proofEvidence);
+  const input = {
+    approved: {
+      payer,
+      network: requirements.network,
+      asset,
+      amount: requirements.amount,
+      payTo,
+      expiresAtLedger: credentials.signatureExpirationLedger(),
+    },
+    ledger: snapshot.ledger,
+    unsignedAuthEntryXdr: unsignedAuthorization.toXDR("base64"),
+    seal,
+    journal,
+  };
+  const adapter = new OfflineStellarExactClient(input);
+  for (const changed of [
+    { amount: (amount + 1n).toString() },
+    { payTo: facilitator },
+    { asset: payer },
+    { network: "stellar:pubnet" },
+  ]) {
+    await assert.rejects(adapter.createPaymentPayload(2, { ...requirements, ...changed }),
+      /Payment terms do not match/);
+  }
+  const wrongInvocation = xdr.SorobanAuthorizationEntry.fromXDR(unsignedAuthorization.toXDR());
+  wrongInvocation.rootInvocation().function().contractFn().args([
+    ...transfer.args().slice(0, 2),
+    nativeToScVal(amount + 1n, { type: "i128" }),
+  ]);
+  const wrongEntry = new OfflineStellarExactClient({
+    ...input, unsignedAuthEntryXdr: wrongInvocation.toXDR("base64"),
   });
-  assert.deepEqual(assembled.needsNonInvokerSigningBy(), [payer]);
-  await assembled.signAuthEntries({
-    address: payer,
-    expiration: credentials.signatureExpirationLedger(),
-    authorizeEntry: (entry, _, expiration, passphrase) =>
-      authorizeEntry(entry, () => ({ signatureScVal: proofEvidence }), expiration, passphrase),
+  await assert.rejects(wrongEntry.createPaymentPayload(2, requirements),
+    /authorization must bind the single approved token transfer/);
+  const wrongPayer = xdr.SorobanAuthorizationEntry.fromXDR(unsignedAuthorization.toXDR());
+  wrongPayer.credentials().address().address(Address.fromString(asset).toScAddress());
+  await assert.rejects(new OfflineStellarExactClient({
+    ...input, unsignedAuthEntryXdr: wrongPayer.toXDR("base64"),
+  }).createPaymentPayload(2, requirements), /belong to the approved payer/);
+  assert.throws(() => new OfflineStellarExactClient({
+    ...input, ledger: input.approved.expiresAtLedger,
+  }), /expire at a future ledger/);
+  assert.throws(() => new OfflineStellarExactClient({
+    ...input, seal: new Uint8Array(),
+  }), /requires proof evidence/);
+  const resource = { url: "https://offline.invalid/stellar-transfer-check" };
+  const challenge = {
+    x402Version: 2,
+    resource,
+    accepts: [requirements],
+  };
+  await assert.rejects(
+    new x402Client().register("stellar:testnet", adapter).createPaymentPayload(challenge),
+    /rejected by spendControls/,
+  );
+  const configuredClient = x402Client.fromConfig({
+    schemes: [{ network: "stellar:testnet", client: adapter }],
+    spendControls: {
+      allowedAssets: [{
+        network: "stellar:testnet",
+        asset,
+        maxAmountPerPayment: input.approved.amount,
+      }],
+    },
   });
-  await assembled.simulate();
-  assert.deepEqual(assembled.needsNonInvokerSigningBy(), []);
+  const payload = await configuredClient.createPaymentPayload(challenge);
+  assert.deepEqual(payload.resource, resource);
+  assert.deepEqual(payload.accepted, requirements);
 
   const verifier = new ExactVerifier([{
     address: facilitator,
     signAuthEntry: reject("auth signing"),
     signTransaction: reject("transaction signing"),
   }]);
-  const payload = {
-    x402Version: 2, accepted: requirements,
-    payload: { transaction: assembled.built.toXDR() },
-  };
   const result = await verifier.verify(payload, requirements);
   assert.deepEqual(blocked, []);
-  assert.deepEqual(simulations, ["recording", "recording", "authorized", "authorized"]);
+  assert.deepEqual(simulations, ["recording", "authorized"]);
   assert.equal(result.isValid, true, JSON.stringify(result));
   assert.equal(result.payer, payer);
   console.log("Soroban SDK: direct transfer atomically consumed the owner's approval");
-  console.log("Stellar exact verify: accepted the SDK custom authorization and local host events");
+  console.log("Stellar exact verify: accepted the adapter payload and local host events");
 } finally {
   for (const reset of restore.reverse()) reset();
 }
