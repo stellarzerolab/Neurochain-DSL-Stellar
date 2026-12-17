@@ -129,6 +129,17 @@ transaction actually submitted, followed by authoritative final status.
 A request digest or a transaction hash from an unbound source is insufficient.
 An unknown attempt stays blocked while that evidence is missing.
 
+The offline evidence checker in
+`services/x402-stellar-facilitator/src/settlement-evidence.ts` compares a
+durable reservation with the facilitator's submission record and an
+independent ledger observation. It reports either an unknown outcome or
+an observed final transaction result. For a fee-bump, the SDK fixture checks
+that the outer transaction hash identifies the envelope sent to the ledger.
+The offline checker assumes its evidence comes from trusted sources.
+A production evidence source remains open. Run the fixture with
+`node --test dist/test/settlement-evidence.test.js` in the facilitator
+workspace after the TypeScript build.
+
 ## Hosted Facilitator Validation
 
 The official Built on Stellar facilitator documents the testnet base URL as
