@@ -95,6 +95,13 @@ the approved one-shot non-production harness port. It is not connected to the
 service handler or a listener and is not a production database or settlement
 runtime.
 
+After the TypeScript build, run
+`node --test dist/test/settlement-evidence.test.js` to exercise offline
+submission recovery. The tests use temporary SQLite files and unsigned
+Stellar fixtures. For the separate Full Orbit comparison, run
+`node scripts/check-full-orbit-exact.mjs` with the pilot fixture present.
+See [recovery and protocol boundaries](../../docs/x402_facilitator_phase3.md#offline-recovery-of-the-submitted-transaction).
+
 The local testnet adapter writes schema-v2 records beneath the ignored
 `.local-testnet-state/` directory using exclusive per-request locks and
 same-directory atomic replacement. Records contain only a request digest,

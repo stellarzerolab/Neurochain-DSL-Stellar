@@ -37,7 +37,30 @@ export type SettlementEvidenceResult =
     }>;
 
 function isHash(value: string): boolean {
-  return value.length === 64 && /^[0-9a-f]+$/.test(value);
+  return typeof value === "string" && value.length === 64 && /^[0-9a-f]+$/.test(value);
+}
+
+export function isSettlementAttempt(attempt: SettlementAttempt): boolean {
+  return (
+    typeof attempt.reservationId === "string" &&
+    attempt.reservationId.trim().length > 0 &&
+    isHash(attempt.requestDigest) &&
+    SERVICE_HANDLER_NETWORKS.includes(attempt.network)
+  );
+}
+
+export function matchesSettlementSubmission(
+  attempt: SettlementAttempt,
+  submission: SettlementSubmission,
+): boolean {
+  return (
+    isSettlementAttempt(attempt) &&
+    submission.reservationId === attempt.reservationId &&
+    submission.requestDigest === attempt.requestDigest &&
+    submission.network === attempt.network &&
+    isHash(submission.transactionHash) &&
+    submission.transactionHash !== attempt.requestDigest
+  );
 }
 
 // The caller must supply a durable reservation, the facilitator's submission
@@ -51,16 +74,7 @@ export function inspectSettlementEvidence(
   if (submission === undefined) {
     return { status: "unknown", reason: "submission_missing" };
   }
-  if (
-    attempt.reservationId.trim().length === 0 ||
-    submission.reservationId !== attempt.reservationId ||
-    !isHash(attempt.requestDigest) ||
-    submission.requestDigest !== attempt.requestDigest ||
-    !SERVICE_HANDLER_NETWORKS.includes(attempt.network) ||
-    submission.network !== attempt.network ||
-    !isHash(submission.transactionHash) ||
-    submission.transactionHash === attempt.requestDigest
-  ) {
+  if (!matchesSettlementSubmission(attempt, submission)) {
     return { status: "unknown", reason: "submission_binding_mismatch" };
   }
 

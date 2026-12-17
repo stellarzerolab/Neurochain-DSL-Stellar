@@ -140,6 +140,40 @@ A production evidence source remains open. Run the fixture with
 `node --test dist/test/settlement-evidence.test.js` in the facilitator
 workspace after the TypeScript build.
 
+### Offline recovery of the submitted transaction
+
+The [SQLite journal](../services/x402-stellar-facilitator/src/offline-settlement-journal.ts)
+exercises this binding in a dedicated temporary database using Node's built-in
+`node:sqlite`. The caller supplies the original reservation ID, request digest
+and network. The journal commits them before the simulated call. A unique
+request digest prevents a replacement reservation for that request.
+
+Only the process that inserted the row gets a one-use recorder. It can attach
+one matching transaction hash. A second reservation cannot reuse the same
+hash on that network. If the worker exits before recording the hash, the
+reservation survives and the outcome stays unknown. If it exits after the
+write, a new process can compare the saved hash to a separate ledger
+observation. A fee-bump requires the outer hash. Inspection never finalizes
+the payment or grants access.
+
+The fixture assumes trusted inputs and an intact local database. A lost
+database, rollback to an older copy or an unauthenticated observation cannot
+be resolved by the journal. Keep it separate from the testnet harness and
+the service's settlement port. The production submission source and the
+binding between a confirmed payment and access to the exact service
+request remain open.
+
+### Full Orbit and Stellar exact
+
+From the facilitator workspace, `node scripts/check-full-orbit-exact.mjs`
+uses the local Full Orbit pilot fixture and the installed verifier. The
+recorded operation calls `purchase_credits` on a gate. The token transfer is
+an effect of that call. With NCPT as the required asset, the pinned verifier
+rejects the gate address (`wrong_asset`). A negative control that changes only
+the expected address to the gate reaches `wrong_function_name`. Neither case
+calls a signer or settles a payment. The [Stellar exact scheme](https://github.com/x402-foundation/x402/blob/main/specs/schemes/exact/scheme_exact_stellar.md)
+requires a direct call to the token contract's `transfer` function.
+
 ## Hosted Facilitator Validation
 
 The official Built on Stellar facilitator documents the testnet base URL as
