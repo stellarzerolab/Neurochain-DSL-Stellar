@@ -14,6 +14,9 @@ use soroban_sdk::{
 #[path = "groth16_proof/transfer.rs"]
 mod transfer;
 
+#[path = "../../../stellar-full-orbit/pilot.rs"]
+mod full_orbit;
+
 const CURRENT_SELECTOR: [u8; 4] = [0xe7, 0x1e, 0x66, 0x20];
 
 #[derive(Deserialize)]

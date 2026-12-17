@@ -8,6 +8,12 @@ This repository contains the Stellar integration layer for NeuroChain DSL.
 
 ## Start Here: Offline Product Path
 
+**[Full Orbit · One approval, one transfer](hackathons/stellar-full-orbit/README.md)**
+
+Check the Groth16 proof from a recorded Stellar Testnet transfer of 5 NCPT
+to Alice. Explore changed amounts, recipients and replay in a separate
+offline SDK run. The demo needs no wallet or server.
+
 [Try the offline Soroban transfer test](hackathons/stellar-real-world-zk/soroban/README.md#offline-one-time-transfer-test).
 
 Run the whole local product path before choosing an integration surface:

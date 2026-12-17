@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>One approval, one transfer · NeuroChain</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#112f36;--muted:#4e686b;--stroke:#cfddd9;--green:#00694f;--mono:Consolas,"Liberation Mono",monospace}
+body{margin:0;color:var(--ink);background:#f4f6f1;font:16px/1.48 "Segoe UI",Arial,sans-serif}
+main{width:min(1080px,92%);margin:auto;padding-bottom:32px}
+header,footer,.brand,.links,summary,.status{display:flex;align-items:center;gap:12px}
+header,footer{justify-content:space-between;padding:24px 0}
+.brand{font-size:21px;letter-spacing:-.7px;font-weight:720}
+small,.status,.label,dt{font:600 12px/1.5 var(--mono);letter-spacing:1px;text-transform:uppercase}
+.status{color:var(--green);gap:8px}
+.status:before{content:"";width:8px;height:8px;background:#158060;border-radius:50%}
+.hero{isolation:isolate;position:relative;overflow:hidden;padding:clamp(22px,4vw,48px);background:#092f38;color:white;border-radius:22px}
+.orbit{position:absolute;z-index:-1;top:-105px;right:-110px;width:525px;max-width:62%}
+.label{color:#a7f2ce}
+h1,h2,p,dl{margin:0}
+h1{font-size:clamp(36px,5.25vw,68px);font-weight:620;letter-spacing:-.056em;line-height:1.04;margin:17px 0}
+.hero p{max-width:585px;color:#dcf2ec;font-size:17px}
+.summary{display:grid;grid-template-columns:repeat(3,1fr);margin-top:32px;gap:24px}
+.summary div{border-top:1px solid #ffffff3d;padding-top:16px}
+dt{color:#b4cfcd}
+dd{font-size:clamp(25px,3vw,36px);line-height:1.12;letter-spacing:-.03em;font-weight:560;margin:6px 0 0}
+dd b{color:#abf2bf;font-weight:inherit}
+.columns{display:grid;grid-template-columns:1.3fr 1fr;gap:6%;margin:36px 0}
+h2{font-size:25px;line-height:1.22;letter-spacing:-.7px;margin-bottom:8px}
+p{color:var(--muted)}
+section p,aside p{font-size:15px}
+.cases{margin-top:18px;border-bottom:1px solid var(--stroke)}
+details{border-top:1px solid var(--stroke)}
+summary{cursor:pointer;list-style:none;padding:14px 0;font-weight:600;line-height:1.35}
+summary::-webkit-details-marker{display:none}
+summary:before{content:"+";font:20px/1 var(--mono);color:var(--muted)}
+details[open] summary:before{content:"−"}
+summary:hover,a:hover{color:#058469}
+summary:focus-visible,a:focus-visible{outline:3px solid #2976c9;outline-offset:3px}
+summary span{white-space:nowrap;font-size:12px;padding:4px 10px;border-radius:25px;margin-left:auto}
+.stop{color:#854217;background:#f9e8d2}
+.paid{color:#005d44;background:#caf2dc}
+code{display:block;color:#193e42;font:13px/1.55 var(--mono);overflow-wrap:anywhere}
+.case p,.case code{margin:0 12px 12px 25px}
+.case code{font-size:12px}
+aside{background:white;border:1px solid var(--stroke);border-radius:16px;padding:26px;align-self:start;min-width:0}
+aside .label{display:block;color:var(--green);margin-bottom:14px}
+aside dl{margin:16px 0}
+aside dt{color:var(--muted);margin:13px 0 4px;font-size:11px}
+aside dd{font-size:14px;margin:0;letter-spacing:0}
+aside details{padding-top:2px}
+aside details p{padding-bottom:18px}
+.links{flex-wrap:wrap;gap:10px 20px;margin-top:8px}
+a{color:var(--green);text-underline-offset:4px;font-weight:600;font-size:14px}
+footer{border-top:1px solid var(--stroke);font:12px/1.6 var(--mono);color:var(--muted);flex-wrap:wrap}
+@media(max-width:760px){
+ .columns{grid-template-columns:1fr;gap:30px;margin:26px 0}
+ .orbit{opacity:.42;top:-40px;right:-70px}
+ header{flex-wrap:wrap;padding:16px 0}
+ .status,dt,.label{font-size:10px}
+ .summary{gap:12px}
+ .summary div{padding-top:10px}
+ dd{font-size:21px}
+ .hero p{font-size:15px}
+ aside{padding:21px}
+}
+@media(max-width:500px){
+ .summary{grid-template-columns:1fr;gap:10px}
+ .summary div{display:flex;align-items:center;justify-content:space-between}
+ dd{margin:0}
+ .brand{font-size:18px}
+ .brand small{display:none}
+ summary{font-size:14px;gap:8px}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+    <g fill="none" stroke="#00694f" stroke-width="2.2" transform="rotate(-32 16 16)">
+      <ellipse cx="16" cy="16" rx="15" ry="7"/><ellipse cx="16" cy="16" rx="7" ry="15"/>
+    </g><circle cx="16" cy="16" r="3" fill="#00694f"/></svg>
+    NeuroChain <small>/ Full Orbit</small></div>
+  <span class="status">Offline checks passed</span>
+</header>
+<div class="hero">
+  <svg class="orbit" viewBox="0 0 520 520" aria-hidden="true">
+    <g transform="rotate(-28 260 260)" fill="none" stroke="#5dabaa" stroke-width="1">
+      <circle cx="260" cy="260" r="152" opacity=".5"/><circle cx="260" cy="260" r="167" stroke-dasharray="2 7"/>
+      <ellipse cx="260" cy="260" rx="245" ry="92" opacity=".7"/><ellipse cx="260" cy="260" rx="100" ry="230" opacity=".5"/>
+      <circle cx="260" cy="260" r="205" opacity=".26"/><circle cx="260" cy="352" r="7" fill="#acf4c3"/>
+      <circle cx="160" cy="260" r="4" fill="white"/><circle cx="412" cy="260" r="5" fill="#75d9e8"/>
+    </g>
+  </svg>
+  <div class="label">Stellar Testnet · Recorded 16 Dec 2026</div>
+  <h1>One approval.<br>One transfer.</h1>
+  <p>The Groth16 proof showed the plan met the owner's rules. A separate approval let the gate pay Alice exactly <strong>5 NCPT</strong>. The transfer and the approval update happened in the same Soroban operation.</p>
+  <dl class="summary">
+    <div><dt>Gate · NCPT</dt><dd>12 → <b>7</b></dd></div>
+    <div><dt>Alice · NCPT</dt><dd>0 → <b>5</b></dd></div>
+    <div><dt>Approval #1</dt><dd>Unused → <b>Used</b></dd></div>
+  </dl>
+</div>
+<div class="columns">
+  <section>
+    <h2>What if the agent changes the call?</h2>
+    <p>Expand a result from the separate Soroban SDK test. It uses a local asset and simulated owner authorization.</p>
+    <div class="cases">{{CASES}}</div>
+  </section>
+  <aside>
+    <span class="label">Testnet record / Ledger 6,285,295</span>
+    <h2>Check the evidence</h2>
+    <p>The local verifier accepted the original proof. Changing one bit of the plan hash made verification fail.</p>
+    <dl>
+      <dt>Transfer transaction</dt><dd><code>{{TX}}</code></dd>
+      <dt>Verified plan hash</dt><dd><code>{{PLAN}}</code></dd>
+    </dl>
+    <details>
+      <summary>What was checked offline?</summary>
+      <p>Alice's test account submitted the call. The tokens came from the gate. The test recalculated the transaction hash, verified the proof and compared the call to the recorded approval, token event and balance changes. The transaction hash alone cannot authenticate ledger metadata. Use the explorer for an independent network record.</p>
+    </details>
+    <div class="links">
+      <a href="https://stellar.expert/explorer/testnet/tx/307c922ae69255022d93f794bdd010b0b8c80e8eb2a1fde6b8c77a2d28afd14f" rel="noreferrer">Owner approval ↗</a>
+      <a href="https://stellar.expert/explorer/testnet/tx/{{TX}}" rel="noreferrer">Transfer ↗</a>
+    </div>
+  </aside>
+</div>
+<footer><span>Checked {{RUN}}</span><span>No wallet, RPC call or new payment</span></footer>
+</main>
+</body>
+</html>
