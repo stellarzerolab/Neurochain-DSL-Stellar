@@ -3570,7 +3570,7 @@ mod tests {
     }
 
     #[test]
-    fn facilitator_timeout_blocks_settlement_retry_after_file_store_reopen() {
+    fn facilitator_timeout_blocks_late_completion_and_retry_after_file_store_reopen() {
         let path = tempfile::tempdir().unwrap();
         let state_path = path.path().join("x402.json");
         let mut store = crate::x402_store::open_file_store_for_test(state_path.clone()).unwrap();
@@ -3616,6 +3616,47 @@ mod tests {
         assert_eq!(record.state, X402SettlementState::SettlementOutcomeUnknown);
         assert_eq!(record.request_digest, request_digest);
         assert_eq!(record.transaction_hash, None);
+
+        let mut unrelated_request = request.clone();
+        unrelated_request.idempotency_key.push_str("-other");
+        let unrelated_digest = facilitator_request_digest(&unrelated_request).unwrap();
+        let candidate_hash = "9".repeat(64);
+        assert_ne!(unrelated_digest, request_digest);
+        assert_eq!(
+            reopened
+                .complete_settlement(
+                    &challenge_id,
+                    &unrelated_digest,
+                    X402SettlementCompletion::Settled {
+                        transaction_hash: candidate_hash.clone(),
+                    },
+                )
+                .unwrap(),
+            X402CompleteSettlementOutcome::BindingMismatch
+        );
+        for completion in [
+            X402SettlementCompletion::Settled {
+                transaction_hash: request_digest.clone(),
+            },
+            X402SettlementCompletion::Settled {
+                transaction_hash: candidate_hash,
+            },
+            X402SettlementCompletion::Rejected,
+        ] {
+            assert_eq!(
+                reopened
+                    .complete_settlement(&challenge_id, &request_digest, completion)
+                    .unwrap(),
+                X402CompleteSettlementOutcome::StateConflict(record.clone())
+            );
+        }
+        let X402ChallengeInspection::Available(challenge) =
+            reopened.inspect_challenge(&challenge_id).unwrap()
+        else {
+            panic!("expected unconsumed challenge");
+        };
+        assert!(!challenge.finalized);
+        assert_eq!(challenge.finalized_at, None);
 
         let retry_transport = FakeFacilitatorTransport::new();
         assert!(matches!(

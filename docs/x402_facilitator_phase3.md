@@ -114,10 +114,20 @@ This gate is not connected to the server runtime. The authenticated HTTP
 settlement transport exists behind it and is validated offline, but no default
 request path can call it.
 
-The offline Rust test uses a temporary file store and a simulated transport
-timeout. Reopening the store preserves the verified request digest and its
-unknown settlement outcome. A repeat through the gate makes no second
-transport call and leaves the stored record intact.
+The offline Rust test simulates a transport timeout. After reopening the
+temporary file store, the original request remains blocked. The ordinary
+completion API rejects late success or rejection, including a candidate
+transaction hash supplied with the matching request digest. A different
+request digest is rejected as a binding mismatch. The test verifies an
+unfinalized challenge, identical state-file bytes, and one settlement transport call.
+
+The request digest identifies the verified facilitator request. The pinned
+Stellar x402 facilitator rebuilds the settlement transaction using its own
+account and can wrap it in a fee-bump transaction. Reconciliation requires a
+trusted mapping from the exact facilitator attempt and network to the
+transaction actually submitted, followed by authoritative final status.
+A request digest or a transaction hash from an unbound source is insufficient.
+An unknown attempt stays blocked while that evidence is missing.
 
 ## Hosted Facilitator Validation
 
