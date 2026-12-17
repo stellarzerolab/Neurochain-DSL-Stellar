@@ -1,13 +1,17 @@
 #![cfg_attr(target_family = "wasm", no_std)]
 
-extern crate alloc;
+#[cfg(target_family = "wasm")]
+#[path = "transfer_plan.rs"]
+mod transfer_plan;
 
-use alloc::vec;
-use neurochain_zk_guardrail_contract::{TypedActionPlan, TypedArg, TypedValue};
+#[cfg(not(target_family = "wasm"))]
+use super::transfer_plan::plan_hash;
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, token::TokenClient, Address, Bytes,
     BytesN, Env,
 };
+#[cfg(target_family = "wasm")]
+use transfer_plan::plan_hash;
 
 #[cfg(not(target_family = "wasm"))]
 use neurochain_zk_guardrail_soroban::{NeuroChainZkGuardrailClient, NextStep};
@@ -118,7 +122,8 @@ impl LocalTransferGate {
         }
         let approval = Approval {
             scope,
-            plan_hash: plan_hash(&env, &config.token, amount, &recipient)?,
+            plan_hash: plan_hash(&env, &config.token, amount, &recipient)
+                .ok_or(GateError::InvalidPlan)?,
             valid_until,
             used: false,
         };
@@ -152,7 +157,8 @@ impl LocalTransferGate {
         if token != approval.scope.token {
             return Err(GateError::TokenMismatch);
         }
-        let plan_hash = plan_hash(&env, &config.token, amount, &recipient)?;
+        let plan_hash =
+            plan_hash(&env, &config.token, amount, &recipient).ok_or(GateError::InvalidPlan)?;
         if approval.plan_hash != plan_hash {
             return Err(GateError::PlanMismatch);
         }
@@ -186,60 +192,4 @@ impl LocalTransferGate {
             .get::<_, Approval>(&Key::Approval(operation))
             .map(|approval| approval.used)
     }
-}
-
-pub(super) fn plan_hash(
-    env: &Env,
-    token: &Address,
-    amount: u64,
-    recipient: &Address,
-) -> Result<BytesN<32>, GateError> {
-    if amount == 0 {
-        return Err(GateError::InvalidPlan);
-    }
-    let contract = env.current_contract_address().to_string();
-    let recipient = recipient.to_string();
-    let asset = TokenClient::new(env, token).symbol();
-    let mut contract_bytes = [0; 56];
-    let mut recipient_bytes = [0; 56];
-    if contract.len() != 56 || recipient.len() != 56 {
-        return Err(GateError::InvalidPlan);
-    }
-    let mut asset_bytes = vec![0; asset.len() as usize];
-    contract.copy_into_slice(&mut contract_bytes);
-    recipient.copy_into_slice(&mut recipient_bytes);
-    asset.copy_into_slice(&mut asset_bytes);
-    let plan = TypedActionPlan {
-        schema_version: 1,
-        intent_label: "ContractInvoke",
-        action_kind: "soroban_contract_invoke",
-        contract_id: core::str::from_utf8(&contract_bytes).map_err(|_| GateError::InvalidPlan)?,
-        function: "purchase_credits",
-        args: &[
-            TypedArg {
-                name: "amount",
-                value: TypedValue::U64(amount),
-            },
-            TypedArg {
-                name: "asset",
-                value: TypedValue::Symbol(
-                    core::str::from_utf8(&asset_bytes).map_err(|_| GateError::InvalidPlan)?,
-                ),
-            },
-            TypedArg {
-                name: "recipient",
-                value: TypedValue::Address(
-                    core::str::from_utf8(&recipient_bytes).map_err(|_| GateError::InvalidPlan)?,
-                ),
-            },
-        ],
-        intent_confidence_bps: 9800,
-    };
-    let preimage = plan
-        .canonical_preimage()
-        .map_err(|_| GateError::InvalidPlan)?;
-    Ok(env
-        .crypto()
-        .sha256(&Bytes::from_slice(env, &preimage))
-        .into())
 }

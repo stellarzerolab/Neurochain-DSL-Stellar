@@ -202,7 +202,35 @@ reproduces the local host authorization byte for byte. The pinned
 `ExactStellarScheme.verify` accepts the payload with the successful host
 events, in-process RPC responses and a synthetic fee estimate. The local
 Soroban test account enforces the one-time approval. WASM deployment,
-network fees and settlement remain open.
+current network fees and settlement remain open.
+
+### WASM resource and fee comparison
+
+The locked offline build with `-IncludeExactAccount` compiles the account,
+attestation, router and Groth16 verifier. The `--wasm` and
+`--wasm-preextended` probes run the direct transfer through all four WASM
+contracts and the host's built-in Stellar Asset Contract. Both confirm
+atomic approval consumption, failure rollback and replay rejection.
+
+| Verifier state | CPU instructions | Instruction fee | Resource fee | With 100-stroop base fee |
+|---|---:|---:|---:|---:|
+| Initial | 37,654,954 | 94,138 | 16,809,021,112 | 16,809,021,212 |
+| TTL extended before the payment | 37,646,075 | 94,116 | 180,872 | 180,972 |
+
+Fees are in stroops under the historical Pubnet schedule embedded in
+Soroban SDK 25.1.0. The execution meter excludes transaction size and
+other network overhead. The first transfer extended three persistent
+ledger entries, including the attestation instance and code, and charged
+their rent in the model. The second probe uses a separate verification
+call to extend the same state before the payment. Its transfer incurred
+zero persistent rent. Ledger snapshots confirm the TTL changes.
+
+The pinned `@x402/stellar 2.23.0` verifier compares the simulation's
+resource fee plus the 100-stroop base fee against its 50,000-stroop
+default ceiling. Both offline scenarios returned
+`invalid_exact_stellar_payload_fee_exceeds_maximum`. The preextended case
+was 3.62 times the ceiling. Testnet requires a separate simulation with
+its current ledger state and fee schedule.
 
 The root `x402_bazaar_paid_call` integration test also compares two cataloged
 MCP resources with identical payment terms. A settled grant in the test

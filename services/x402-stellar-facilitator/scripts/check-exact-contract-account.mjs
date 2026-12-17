@@ -13,23 +13,41 @@ const { x402Client } = require("@x402/core/client");
 const { ExactStellarScheme: ExactClient } = require("@x402/stellar/exact/client");
 const { ExactStellarScheme: ExactVerifier } = require("@x402/stellar/exact/facilitator");
 const {
-  Address, Horizon, Networks, SorobanDataBuilder, StrKey, nativeToScVal, rpc, scValToNative, xdr,
+  Address, BASE_FEE, Horizon, Networks, SorobanDataBuilder, StrKey, nativeToScVal, rpc, scValToNative, xdr,
 } = require("@stellar/stellar-sdk");
 
-const soroban = fileURLToPath(new URL(
-  "../../../hackathons/stellar-real-world-zk/soroban/",
-  import.meta.url,
-));
+const args = process.argv.slice(2);
+assert.ok(args.length === 0 ||
+  (args.length === 1 && ["--wasm", "--wasm-preextended"].includes(args[0])));
+const useWasm = args.length === 1;
+const preextended = args[0] === "--wasm-preextended";
+const soroban = new URL("../../../hackathons/stellar-real-world-zk/soroban/", import.meta.url);
+const wasmPath = process.env.NEUROCHAIN_SOROBAN_PILOT_WASM_DIR ??
+  fileURLToPath(new URL("target/wasm32v1-none/release/", soroban));
+const hostTest = preextended
+  ? "direct_token_transfer_through_wasm_after_ttl_extension_measures_resources"
+  : useWasm
+    ? "direct_token_transfer_through_wasm_measures_resources"
+    : "direct_token_transfer_checks_proof_and_consumes_owner_approval_atomically";
 const marker = "OFFLINE_EXACT_HOST ";
 const host = spawnSync("cargo", [
-  "test", "--offline", "--locked", "--quiet", "--test", "groth16_proof",
-  "direct_token_transfer_checks_proof_and_consumes_owner_approval_atomically", "--", "--nocapture",
-], { cwd: soroban, encoding: "utf8" });
+  "test", "--offline", "--locked", "--quiet", "--test", "groth16_proof", hostTest,
+  "--", "--nocapture", ...(useWasm ? ["--ignored"] : []),
+], {
+  cwd: fileURLToPath(soroban),
+  env: { ...process.env, NEUROCHAIN_SOROBAN_PILOT_WASM_DIR: wasmPath },
+  encoding: "utf8",
+});
 if (host.error) throw host.error;
 assert.equal(host.status, 0, host.stderr + host.stdout);
 const lines = host.stdout.split(/\r?\n/).filter((line) => line.startsWith(marker));
 assert.equal(lines.length, 1, "expected exactly one successful Soroban host result");
 const snapshot = JSON.parse(lines[0].slice(marker.length));
+const wasmCost = snapshot.wasmCost;
+if (useWasm) {
+  assert.ok(Number.isSafeInteger(wasmCost?.resourceFeeStroops) && wasmCost.resourceFeeStroops > 0);
+  assert.ok(Number.isSafeInteger(wasmCost.instructions) && wasmCost.instructions > 0);
+}
 
 const authorization = xdr.SorobanAuthorizationEntry.fromXDR(snapshot.auth, "base64");
 const invocation = authorization.rootInvocation();
@@ -91,7 +109,8 @@ try {
     // Recording supplies the invocation without proof. An enforcing response
     // uses events from the local host only for its byte-identical authorization.
     return {
-      _parsed: true, events: hasAuthorization ? events : [], minResourceFee: "100",
+      _parsed: true, events: hasAuthorization ? events : [],
+      minResourceFee: String(hasAuthorization && useWasm ? wasmCost.resourceFeeStroops : 100),
       transactionData: new SorobanDataBuilder(),
       result: {
         auth: [hasAuthorization ? authorization : unsignedAuthorization],
@@ -208,10 +227,28 @@ try {
   const result = await verifier.verify(payload, requirements);
   assert.deepEqual(blocked, []);
   assert.deepEqual(simulations, ["recording", "authorized"]);
-  assert.equal(result.isValid, true, JSON.stringify(result));
+  const feeWithBase = (useWasm ? wasmCost.resourceFeeStroops : 100) + Number(BASE_FEE);
+  const withinExactCeiling = feeWithBase <= verifier.maxTransactionFeeStroops;
+  assert.equal(result.isValid, withinExactCeiling, JSON.stringify(result));
   assert.equal(result.payer, payer);
   console.log("Soroban SDK: direct transfer atomically consumed the owner's approval");
-  console.log("Stellar exact verify: accepted the adapter payload and local host events");
+  if (useWasm) {
+    if (!withinExactCeiling) {
+      assert.equal(result.invalidReason, "invalid_exact_stellar_payload_fee_exceeds_maximum");
+    }
+    console.log(JSON.stringify({
+      feeSchedule: "Soroban SDK 25.1.0 built-in historical Pubnet estimate",
+      ttlScenario: preextended ? "preextended verifier state" : "initial verifier state",
+      ...wasmCost,
+      baseFeeStroops: Number(BASE_FEE),
+      estimatedTotalStroops: feeWithBase,
+      exactCeilingStroops: verifier.maxTransactionFeeStroops,
+      exactVerify: result.isValid ? "accepted" : result.invalidReason,
+    }, null, 2));
+  } else {
+    assert.ok(withinExactCeiling);
+    console.log("Stellar exact verify: accepted the adapter payload and local host events");
+  }
 } finally {
   for (const reset of restore.reverse()) reset();
 }

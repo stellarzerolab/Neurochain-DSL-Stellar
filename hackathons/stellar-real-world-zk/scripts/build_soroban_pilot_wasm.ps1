@@ -1,3 +1,5 @@
+param([switch]$IncludeExactAccount)
+
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
@@ -49,17 +51,24 @@ $chainManifest = $manifest.Replace('[lib]', ('[lib]' + "`n" + 'path = "' + $libP
 [IO.File]::WriteAllText($buildManifest, $chainManifest, $utf8)
 Invoke-LockedWasmBuild -Manifest $buildManifest -Packages @('groth16-verifier', 'risc0-router')
 
-# Build the same pilot gate used by the native transfer test. Import the
-# attestation contract's ABI from the WASM compiled above.
+# Build the test contracts against the attestation contract's compiled ABI.
 Copy-Item -LiteralPath (Join-Path $wasmDir 'neurochain_zk_guardrail_soroban.wasm') -Destination $buildDir
-$gatePath = (Join-Path $sorobanRoot 'tests/groth16_proof/transfer_gate.rs').Replace('\', '/')
-$gateManifest = $manifest.Replace('[lib]', ('[lib]' + "`n" + 'name = "soroban_pilot_transfer_gate"' + "`n" + 'path = "' + $gatePath + '"'))
-$gateManifest = $gateManifest.Replace('default-features = false }', 'default-features = false, features = ["alloc"] }')
-$gateManifest = $gateManifest.Replace('soroban-sdk = "=25.1.0"', 'soroban-sdk = { version = "=25.1.0", features = ["alloc"] }')
-[IO.File]::WriteAllText($buildManifest, $gateManifest, $utf8)
-Invoke-LockedWasmBuild -Manifest $buildManifest
+$contracts = [ordered]@{ soroban_pilot_transfer_gate = 'transfer_gate.rs' }
+if ($IncludeExactAccount) {
+    $contracts['soroban_exact_test_account'] = 'exact_account_contract.rs'
+}
+$files = @('neurochain_zk_guardrail_soroban.wasm', 'risc0_router.wasm', 'groth16_verifier.wasm')
+foreach ($name in $contracts.Keys) {
+    $path = (Join-Path $sorobanRoot ('tests/groth16_proof/' + $contracts[$name])).Replace('\', '/')
+    $contractManifest = $manifest.Replace('[lib]', ('[lib]' + "`n" + 'name = "' + $name + '"' + "`n" + 'path = "' + $path + '"'))
+    $contractManifest = $contractManifest.Replace('default-features = false }', 'default-features = false, features = ["alloc"] }')
+    $contractManifest = $contractManifest.Replace('soroban-sdk = "=25.1.0"', 'soroban-sdk = { version = "=25.1.0", features = ["alloc"] }')
+    [IO.File]::WriteAllText($buildManifest, $contractManifest, $utf8)
+    Invoke-LockedWasmBuild -Manifest $buildManifest
+    $files += "$name.wasm"
+}
 
-foreach ($file in @('neurochain_zk_guardrail_soroban.wasm', 'risc0_router.wasm', 'groth16_verifier.wasm', 'soroban_pilot_transfer_gate.wasm')) {
+foreach ($file in $files) {
     $hash = (Get-FileHash -LiteralPath (Join-Path $wasmDir $file) -Algorithm SHA256).Hash.ToLowerInvariant()
     Write-Output "$hash  $file"
 }

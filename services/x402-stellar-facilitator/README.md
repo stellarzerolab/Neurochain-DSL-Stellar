@@ -107,6 +107,24 @@ client for the test token and builds a direct transfer from a local owner
 approval and public proof. It compares the resulting authorization with
 the successful Soroban SDK call and runs the pinned verifier with local
 host events and in-process RPC responses.
+
+For the WASM fee comparison, build the test contracts from the repository root.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File hackathons/stellar-real-world-zk/scripts/build_soroban_pilot_wasm.ps1 -IncludeExactAccount
+```
+
+In the facilitator workspace, run the two probes after the TypeScript build.
+
+```text
+node scripts/check-exact-contract-account.mjs --wasm
+node scripts/check-exact-contract-account.mjs --wasm-preextended
+```
+
+The probes meter the full WASM proof and transfer path. They pass the SDK's
+historical Pubnet fee estimate to the pinned verifier and show its decision
+at the default ceiling. The second probe extends verifier state before
+metering the payment. See [the fee comparison](../../docs/x402_facilitator_phase3.md#wasm-resource-and-fee-comparison).
 See [recovery and protocol boundaries](../../docs/x402_facilitator_phase3.md#offline-recovery-of-the-submitted-transaction).
 
 The local testnet adapter writes schema-v2 records beneath the ignored

@@ -18,6 +18,8 @@ use soroban_sdk::{
 mod exact_account;
 #[path = "transfer_gate.rs"]
 mod transfer_gate;
+#[path = "transfer_plan.rs"]
+mod transfer_plan;
 use transfer_gate::{
     Approval, Config, GateError, Key, LocalTransferGate, LocalTransferGateClient, TransferScope,
 };
