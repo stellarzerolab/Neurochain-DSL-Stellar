@@ -45,7 +45,13 @@ verification or settlement semantics.
 - a GitHub CI gate with exact Node/pnpm versions, frozen lockfile installation,
   dependency scripts disabled, supply-chain validation, strict typecheck,
   build, and Node built-in tests;
-- Node built-in tests only.
+- Node built-in tests only;
+- Protocol 30 ledger header decoding with the pinned Stellar SDK 16.4.1.
+  A separately approved read-only Testnet contract-account experiment on
+  ledger 6316409 returned `isValid: true` from the exact facilitator with
+  a 75,000-stroop test ceiling. Its simulated fee including the base fee
+  was 60,120 stroops. The 50,000-stroop default rejected the same payload.
+  The experiment used an inert facilitator signer and submitted no payment.
 
 ## Authority boundary
 
@@ -65,7 +71,7 @@ scheme, network, malformed XDR, operation, source, asset, function, payer,
 recipient and amount rejection. A blocked `fetch` sentinel and inert signer
 prove that these cases stop before network access or signing. Auth-entry
 structure, expiration, sub-invocations, signature status and custom
-`__check_auth` remain explicitly `approval_blocked`: upstream validates those
+`__check_auth` remain `approval_blocked` in the offline readiness snapshot: upstream validates those
 only after RPC simulation and they are not emulated locally.
 
 The settle-rejection fixture proves that invalid payloads return before any
@@ -209,7 +215,7 @@ digest without weakening replay protection.
 Execution requires all of the following at the same time: `execute=true`, the
 exact bounded-testnet confirmation, an atomic state port, a one-shot ephemeral
 credential port and a canonical-client port. The local implementations use
-`@stellar/stellar-sdk@16.2.0` only to generate one in-memory testnet keypair;
+`@stellar/stellar-sdk@16.4.1` only to generate one in-memory testnet keypair;
 the pinned `@x402/stellar` client signs the auth entry and its facilitator
 verifies the payload. The credential uses a symbol-keyed opaque handle that
 JSON cannot serialize. Only a strict public evidence envelope may leave the

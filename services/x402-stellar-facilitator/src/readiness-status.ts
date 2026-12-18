@@ -1,5 +1,5 @@
 const EXPECTED_PACKAGES = Object.freeze({
-  "@stellar/stellar-sdk": "16.2.0",
+  "@stellar/stellar-sdk": "16.4.1",
   "@x402/core": "2.23.0",
   "@x402/stellar": "2.23.0",
   "@types/node": "24.13.3",
@@ -329,7 +329,7 @@ export function parseOfflineReadiness(value: unknown): OfflineReadinessRecord {
   );
   if (
     record.schemaVersion !== 1 ||
-    record.recordedAt !== "2026-08-27" ||
+    record.recordedAt !== "2026-12-18" ||
     record.planRef !== "examples/x402_stellar_conformance/plan.json"
   ) {
     fail("readiness_envelope_invalid", "readiness envelope does not match the pinned checkpoint");

@@ -155,7 +155,7 @@ harness under
 
 The checkpoint now implements the bounded local state port plus one-shot
 ephemeral credential and canonical supported/verify ports. The credential is
-created only in memory with `@stellar/stellar-sdk@16.2.0`; the pinned
+created only in memory with `@stellar/stellar-sdk@16.4.1`; the pinned
 `@x402/stellar@2.23.0` client owns auth-entry construction/signing and the
 pinned facilitator owns verification. No settle call is available through the
 runner. The

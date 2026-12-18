@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "recordedAt": "2026-08-27",
+  "recordedAt": "2026-12-18",
   "planRef": "examples/x402_stellar_conformance/plan.json",
   "packageSnapshot": {
     "node": "24.19.0",
     "pnpm": "11.19.0",
     "packages": {
-      "@stellar/stellar-sdk": "16.2.0",
+      "@stellar/stellar-sdk": "16.4.1",
       "@x402/core": "2.23.0",
       "@x402/stellar": "2.23.0",
       "@types/node": "24.13.3",

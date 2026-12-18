@@ -19,7 +19,7 @@
     "check": "pnpm run check:supply-chain && pnpm run typecheck && pnpm test"
   },
   "dependencies": {
-    "@stellar/stellar-sdk": "16.2.0",
+    "@stellar/stellar-sdk": "16.4.1",
     "@x402/core": "2.23.0",
     "@x402/stellar": "2.23.0"
   },

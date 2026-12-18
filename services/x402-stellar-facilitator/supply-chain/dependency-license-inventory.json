@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "source": "pnpm licenses list --json",
   "packageManager": "pnpm@11.19.0",
-  "lockfileSha256": "ea0d1dcca7cd257d553a9653e1e88d0f14477f9aeef71fb12c4e965108a1b2c1",
+  "lockfileSha256": "a5f910b79787f854937ec1b4b990928069ea506331500120ef2a2e528baa90e1",
   "policy": {
     "prohibitedLicenseFamilies": [
       "AGPL",
@@ -15,7 +15,7 @@
   },
   "directDependencies": {
     "dependencies": {
-      "@stellar/stellar-sdk": "16.2.0",
+      "@stellar/stellar-sdk": "16.4.1",
       "@x402/core": "2.23.0",
       "@x402/stellar": "2.23.0"
     },
@@ -54,7 +54,7 @@
     },
     {
       "name": "@stellar/stellar-sdk",
-      "version": "16.2.0",
+      "version": "16.4.1",
       "license": "Apache-2.0",
       "scope": "runtime",
       "direct": "runtime"
@@ -96,7 +96,7 @@
     },
     {
       "name": "axios",
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT",
       "scope": "runtime",
       "direct": false
