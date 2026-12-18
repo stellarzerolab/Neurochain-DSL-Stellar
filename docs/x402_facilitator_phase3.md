@@ -158,10 +158,18 @@ the payment or grants access.
 
 The fixture assumes trusted inputs and an intact local database. A lost
 database, rollback to an older copy or an unauthenticated observation cannot
-be resolved by the journal. Keep it separate from the testnet harness and
-the service's settlement port. The production submission source and the
-binding between a confirmed payment and access to the exact service
-request remain open.
+be resolved by the journal. Keep it separate from the service's production
+settlement port.
+
+The version-2 offline journal accepts the canonical Rust Bazaar call digest
+and the x402 payment request digest when reserving a settlement. A
+domain-separated digest commits both to the network. The journal binds that digest to the reservation.
+It consumes an exact access grant only after observing the reserved
+transaction's successful ledger result. The atomic local marker blocks
+replay across connections and restarts. Earlier version-1 payment receipts
+remain inspectable with their original payment-only binding. Wiring this
+local decision to the trusted Rust access gate and delivering a live service
+call remain open.
 
 ### Full Orbit and Stellar exact
 

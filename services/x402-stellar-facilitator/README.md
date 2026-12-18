@@ -115,7 +115,16 @@ runtime.
 After the TypeScript build, run
 `node --test dist/test/settlement-evidence.test.js` to exercise offline
 submission recovery. The tests use temporary SQLite files and unsigned
-Stellar fixtures. For the separate Full Orbit comparison, run
+Stellar fixtures.
+
+The version-2 offline settlement journal also binds the canonical Rust Bazaar
+call digest and the x402 payment request digest before reserving settlement.
+Its access check requires an independently confirmed successful receipt and
+atomically marks that exact grant used. The tests block resource, payment
+and network mismatches, replay and attempts to turn an earlier payment-only
+reservation into a Bazaar grant. Existing version-1 receipts remain readable.
+
+For the separate Full Orbit comparison, run
 `node scripts/check-full-orbit-exact.mjs` with the pilot fixture present.
 After the TypeScript build, run
 `node scripts/check-exact-contract-account.mjs` for the offline

@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -16,7 +17,9 @@ import {
 } from "@stellar/stellar-sdk";
 
 import {
+  bindBazaarSettlementRequest,
   inspectSettlementEvidence,
+  type BazaarSettlementRequest,
   type SettlementAttempt,
   type SettlementLedgerObservation,
   type SettlementSubmission,
@@ -261,4 +264,143 @@ test("missing, mismatched and non-final ledger evidence leaves the outcome unkno
       reason: "ledger_position_invalid",
     });
   }
+});
+
+test("pre-bound Bazaar settlement admits only the exact call and consumes it once", (t) => {
+  const path = temporaryPath(t);
+  const fixture = JSON.parse(readFileSync(new URL(
+    "../../../../examples/x402_bazaar_paid_call/authorized_result.json", import.meta.url,
+  ), "utf8")) as { structuredContent: { data: { callDigest: string; network: "stellar:testnet" } } };
+  const binding = fixture.structuredContent.data;
+  const request: BazaarSettlementRequest = {
+    reservationId: "bazaar-request-1",
+    network: binding.network,
+    callDigest: binding.callDigest,
+    paymentRequestDigest: attempt.requestDigest,
+  };
+  using journal = OfflineSettlementJournal.create(path);
+  const reserved = journal.reserveBazaar(request);
+  assert.ok(reserved);
+  assert.notEqual(reserved.attempt.requestDigest, request.paymentRequestDigest);
+  const actualSubmission = { ...reserved.attempt, transactionHash: innerHash };
+  assert.deepEqual(journal.consumeBazaarAccess(request, confirmation), {
+    status: "settlement_outcome_unknown",
+  });
+  assert.equal(reserved.recordSubmission(actualSubmission), true);
+
+  const changedCall = { ...request, callDigest: "d".repeat(64) };
+  const changedPayment = { ...request, paymentRequestDigest: "e".repeat(64) };
+  const wrongNetwork = { ...request, network: "stellar:pubnet" } as const;
+  using otherConnection = OfflineSettlementJournal.open(path);
+  for (const changed of [changedCall, changedPayment, wrongNetwork]) {
+    assert.deepEqual(otherConnection.consumeBazaarAccess(changed, confirmation), {
+      status: "payment_required",
+    });
+  }
+  assert.equal(journal.reserveBazaar({ ...changedCall, reservationId: "another-call" }), undefined);
+  assert.equal(journal.reserveBazaar({ ...changedPayment, reservationId: "another-payment" }), undefined);
+  const unrelated = {
+    ...request, reservationId: "unrelated-call",
+    callDigest: changedCall.callDigest, paymentRequestDigest: changedPayment.paymentRequestDigest,
+  };
+  const unrelatedReservation = journal.reserveBazaar(unrelated);
+  assert.ok(unrelatedReservation);
+  assert.equal(unrelatedReservation.recordSubmission({
+    ...unrelatedReservation.attempt, transactionHash: innerHash,
+  }), false);
+  assert.deepEqual(journal.consumeBazaarAccess(unrelated, confirmation), {
+    status: "settlement_outcome_unknown",
+  });
+  assert.deepEqual(journal.consumeBazaarAccess({ ...request, callDigest: "invalid" }, confirmation), {
+    status: "payment_required",
+  });
+
+  assert.deepEqual(journal.consumeBazaarAccess(request, { ...confirmation, status: "PENDING" }), {
+    status: "settlement_pending",
+  });
+  assert.deepEqual(journal.consumeBazaarAccess(request, { ...confirmation, status: "NOT_FOUND" }), {
+    status: "settlement_outcome_unknown",
+  });
+
+  assert.deepEqual(journal.consumeBazaarAccess(request, {
+    ...confirmation, transactionHash: feeBumpHash,
+  }), { status: "settlement_outcome_unknown" });
+  assert.deepEqual(journal.consumeBazaarAccess(request, confirmation), {
+    status: "authorized", transactionHash: innerHash, ledger: 42,
+  });
+  assert.deepEqual(otherConnection.consumeBazaarAccess(request, confirmation), {
+    status: "access_replay_blocked",
+  });
+  using restarted = OfflineSettlementJournal.open(path);
+  assert.deepEqual(restarted.consumeBazaarAccess(request, confirmation), {
+    status: "access_replay_blocked",
+  });
+});
+
+test("a failed Bazaar settlement cannot grant access", (t) => {
+  const request: BazaarSettlementRequest = {
+    reservationId: "failed-bazaar",
+    network: attempt.network,
+    callDigest: "f".repeat(64),
+    paymentRequestDigest: attempt.requestDigest,
+  };
+  using journal = OfflineSettlementJournal.create(temporaryPath(t));
+  const reserved = journal.reserveBazaar(request);
+  assert.ok(reserved);
+  assert.equal(reserved.recordSubmission({ ...reserved.attempt, transactionHash: feeBumpHash }), true);
+  assert.deepEqual(journal.consumeBazaarAccess(request, {
+    ...confirmation, transactionHash: feeBumpHash, status: "FAILED",
+  }), { status: "settlement_rejected" });
+});
+
+test("a payment-only reservation cannot be retroactively converted to Bazaar access", (t) => {
+  const path = temporaryPath(t);
+  const request: BazaarSettlementRequest = {
+    reservationId: attempt.reservationId,
+    network: attempt.network,
+    callDigest: "c".repeat(64),
+    paymentRequestDigest: attempt.requestDigest,
+  };
+  using journal = OfflineSettlementJournal.create(path);
+  const bound = bindBazaarSettlementRequest(request);
+  const genericRecorder = journal.reserve(bound);
+  assert.ok(genericRecorder);
+  assert.equal(genericRecorder({ ...bound, transactionHash: innerHash }), true);
+  assert.equal(journal.inspect(bound, confirmation).status, "observed");
+  assert.deepEqual(journal.consumeBazaarAccess(request, confirmation), {
+    status: "payment_required",
+  });
+  assert.equal(journal.reserveBazaar(request), undefined);
+});
+
+test("legacy journal receipts remain readable and grant no retroactive Bazaar access", (t) => {
+  const path = temporaryPath(t);
+  using db = new DatabaseSync(path);
+  db.exec(`
+    CREATE TABLE attempts (
+      reservation_id TEXT PRIMARY KEY,
+      request_digest TEXT NOT NULL UNIQUE,
+      network TEXT NOT NULL,
+      transaction_hash TEXT,
+      UNIQUE (network, transaction_hash),
+      CHECK (transaction_hash IS NULL OR transaction_hash <> request_digest)
+    ) STRICT;
+    PRAGMA user_version = 1;
+  `);
+  db.prepare("INSERT INTO attempts VALUES (?, ?, ?, ?)").run(
+    attempt.reservationId, attempt.requestDigest, attempt.network, innerHash,
+  );
+  using journal = OfflineSettlementJournal.open(path);
+  assert.equal(journal.inspect(attempt, confirmation).status, "observed");
+  const request: BazaarSettlementRequest = {
+    reservationId: attempt.reservationId,
+    network: attempt.network,
+    callDigest: "c".repeat(64),
+    paymentRequestDigest: attempt.requestDigest,
+  };
+  assert.equal(journal.reserveBazaar(request), undefined);
+  assert.deepEqual(journal.consumeBazaarAccess(request, confirmation), {
+    status: "access_gate_unavailable",
+  });
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 1);
 });

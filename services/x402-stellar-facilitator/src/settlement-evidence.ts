@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { SERVICE_HANDLER_NETWORKS } from "./service-handlers.js";
 
 type StellarNetwork = (typeof SERVICE_HANDLER_NETWORKS)[number];
@@ -7,6 +9,27 @@ export interface SettlementAttempt {
   readonly requestDigest: string;
   readonly network: StellarNetwork;
 }
+
+// Both digests come from trusted preparation: Rust's exact Bazaar call
+// binding and the x402 payment request that the facilitator will verify.
+export interface BazaarSettlementRequest {
+  readonly reservationId: string;
+  readonly network: StellarNetwork;
+  readonly callDigest: string;
+  readonly paymentRequestDigest: string;
+}
+
+export type BazaarSettledAccessResult =
+  | Readonly<{ status: "authorized"; transactionHash: string; ledger: number }>
+  | Readonly<{
+      status:
+        | "payment_required"
+        | "settlement_pending"
+        | "settlement_rejected"
+        | "settlement_outcome_unknown"
+        | "access_replay_blocked"
+        | "access_gate_unavailable";
+    }>;
 
 export interface SettlementSubmission extends SettlementAttempt {
   readonly transactionHash: string;
@@ -47,6 +70,35 @@ export function isSettlementAttempt(attempt: SettlementAttempt): boolean {
     isHash(attempt.requestDigest) &&
     SERVICE_HANDLER_NETWORKS.includes(attempt.network)
   );
+}
+
+// Domain separation prevents an earlier payment-only reservation from
+// becoming a Bazaar access grant after the payment has been made.
+export function bindBazaarSettlementRequest(
+  request: BazaarSettlementRequest,
+): SettlementAttempt {
+  if (
+    !isHash(request.callDigest) ||
+    !isHash(request.paymentRequestDigest) ||
+    !SERVICE_HANDLER_NETWORKS.includes(request.network)
+  ) {
+    throw new Error("invalid Bazaar settlement binding");
+  }
+  const requestDigest = createHash("sha256")
+    .update("neurochain-bazaar-settlement-v1\0")
+    .update(request.network)
+    .update("\0")
+    .update(request.callDigest)
+    .update("\0")
+    .update(request.paymentRequestDigest)
+    .digest("hex");
+  const attempt = {
+    reservationId: request.reservationId,
+    network: request.network,
+    requestDigest,
+  };
+  if (!isSettlementAttempt(attempt)) throw new Error("invalid Bazaar settlement reservation");
+  return attempt;
 }
 
 export function matchesSettlementSubmission(

@@ -3,9 +3,12 @@ import { isAbsolute } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import {
+  bindBazaarSettlementRequest,
   inspectSettlementEvidence,
   isSettlementAttempt,
   matchesSettlementSubmission,
+  type BazaarSettledAccessResult,
+  type BazaarSettlementRequest,
   type SettlementAttempt,
   type SettlementEvidenceResult,
   type SettlementLedgerObservation,
@@ -23,8 +26,11 @@ function validReservation(attempt: SettlementAttempt): boolean {
 export class OfflineSettlementJournal {
   readonly #db: DatabaseSync;
 
-  private constructor(db: DatabaseSync) {
+  readonly #version: 1 | 2;
+
+  private constructor(db: DatabaseSync, version: 1 | 2) {
     this.#db = db;
+    this.#version = version;
   }
 
   static create(path: string): OfflineSettlementJournal {
@@ -52,16 +58,26 @@ export class OfflineSettlementJournal {
             request_digest TEXT NOT NULL UNIQUE,
             network TEXT NOT NULL,
             transaction_hash TEXT,
+            bazaar_call_digest TEXT,
+            payment_request_digest TEXT,
+            access_consumed INTEGER NOT NULL DEFAULT 0 CHECK (access_consumed IN (0, 1)),
             UNIQUE (network, transaction_hash),
-            CHECK (transaction_hash IS NULL OR transaction_hash <> request_digest)
+            UNIQUE (network, bazaar_call_digest),
+            UNIQUE (network, payment_request_digest),
+            CHECK (transaction_hash IS NULL OR transaction_hash <> request_digest),
+            CHECK (
+              (bazaar_call_digest IS NULL AND payment_request_digest IS NULL AND access_consumed = 0)
+              OR (bazaar_call_digest IS NOT NULL AND payment_request_digest IS NOT NULL)
+            )
           ) STRICT;
-          PRAGMA user_version = 1;
+          PRAGMA user_version = 2;
         `);
       }
-      if (db.prepare("PRAGMA user_version").get()?.user_version !== 1) {
+      const version = db.prepare("PRAGMA user_version").get()?.user_version;
+      if (version !== 1 && version !== 2) {
         throw new Error("unsupported offline settlement journal");
       }
-      return new OfflineSettlementJournal(db);
+      return new OfflineSettlementJournal(db, version);
     } catch (error) {
       db.close();
       throw error;
@@ -71,15 +87,38 @@ export class OfflineSettlementJournal {
   // Only the original successful insert yields a one-shot recorder. A process
   // that loses it cannot guess the missing transaction hash after a restart.
   reserve(input: SettlementAttempt): RecordSubmission | undefined {
+    return this.#reserve(input);
+  }
+
+  reserveBazaar(
+    request: BazaarSettlementRequest,
+  ): Readonly<{ attempt: SettlementAttempt; recordSubmission: RecordSubmission }> | undefined {
+    if (this.#version !== 2) return undefined;
+    const attempt = bindBazaarSettlementRequest(request);
+    const recordSubmission = this.#reserve(attempt, request);
+    return recordSubmission === undefined ? undefined : { attempt, recordSubmission };
+  }
+
+  #reserve(
+    input: SettlementAttempt,
+    bazaar?: BazaarSettlementRequest,
+  ): RecordSubmission | undefined {
     const { reservationId, requestDigest, network } = input;
     const attempt = { reservationId, requestDigest, network };
     if (!validReservation(attempt)) {
       throw new Error("invalid offline settlement attempt");
     }
-    const inserted = this.#db.prepare(`
-      INSERT INTO attempts (reservation_id, request_digest, network)
-      VALUES (?, ?, ?) ON CONFLICT DO NOTHING
-    `).run(reservationId, requestDigest, network);
+    const inserted = bazaar === undefined
+      ? this.#db.prepare(`
+          INSERT INTO attempts (reservation_id, request_digest, network)
+          VALUES (?, ?, ?) ON CONFLICT DO NOTHING
+        `).run(reservationId, requestDigest, network)
+      : this.#db.prepare(`
+          INSERT INTO attempts (
+            reservation_id, request_digest, network, bazaar_call_digest, payment_request_digest
+          )
+          VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+        `).run(reservationId, requestDigest, network, bazaar.callDigest, bazaar.paymentRequestDigest);
     if (inserted.changes !== 1) return undefined;
 
     let used = false;
@@ -131,6 +170,55 @@ export class OfflineSettlementJournal {
       { ...attempt, transactionHash: row.transaction_hash },
       observation,
     );
+  }
+
+  // The trusted caller supplies an independent ledger observation. The input
+  // digest must have been bound at reservation, before settlement occurred.
+  consumeBazaarAccess(
+    request: BazaarSettlementRequest,
+    observation?: SettlementLedgerObservation,
+  ): BazaarSettledAccessResult {
+    if (this.#version !== 2) return { status: "access_gate_unavailable" };
+    let attempt: SettlementAttempt;
+    try {
+      attempt = bindBazaarSettlementRequest(request);
+    } catch {
+      return { status: "payment_required" };
+    }
+    if (!validReservation(attempt)) return { status: "payment_required" };
+    try {
+      const { reservationId, requestDigest, network } = attempt;
+      const row = this.#db.prepare(`
+        SELECT access_consumed FROM attempts
+        WHERE reservation_id = ? AND request_digest = ? AND network = ?
+          AND bazaar_call_digest = ? AND payment_request_digest = ?
+      `).get(reservationId, requestDigest, network, request.callDigest, request.paymentRequestDigest);
+      if (!row) return { status: "payment_required" };
+      if (row.access_consumed === 1) return { status: "access_replay_blocked" };
+      const evidence = this.inspect(attempt, observation);
+      if (evidence.status === "unknown") {
+        return {
+          status: evidence.reason === "ledger_outcome_not_final" && observation?.status === "PENDING"
+            ? "settlement_pending"
+            : "settlement_outcome_unknown",
+        };
+      }
+      if (evidence.outcome === "failed") return { status: "settlement_rejected" };
+      const consumed = this.#db.prepare(`
+        UPDATE attempts SET access_consumed = 1
+        WHERE reservation_id = ? AND request_digest = ? AND network = ?
+          AND bazaar_call_digest = ? AND payment_request_digest = ?
+          AND transaction_hash = ? AND access_consumed = 0
+      `).run(
+        reservationId, requestDigest, network, request.callDigest,
+        request.paymentRequestDigest, evidence.transactionHash,
+      );
+      return consumed.changes === 1
+        ? { status: "authorized", transactionHash: evidence.transactionHash, ledger: evidence.ledger }
+        : { status: "access_replay_blocked" };
+    } catch {
+      return { status: "access_gate_unavailable" };
+    }
   }
 
   close(): void {
