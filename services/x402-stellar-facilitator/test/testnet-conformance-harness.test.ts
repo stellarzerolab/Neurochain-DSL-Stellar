@@ -35,7 +35,7 @@ interface DiagnosticFixture {
 interface UpstreamReasonFixture {
   readonly schemaVersion: 1;
   readonly package: "@x402/stellar";
-  readonly packageVersion: "2.23.0";
+  readonly packageVersion: "2.29.0";
   readonly reasonCodes: ReturnType<typeof listPinnedUpstreamVerifyReasonCodes>;
 }
 
@@ -495,7 +495,7 @@ test("pinned upstream verify reasons are allowlisted without echoing unknown inp
   ) as { readonly dependencies?: Readonly<Record<string, string>> };
   assert.equal(fixture.schemaVersion, 1);
   assert.equal(fixture.package, "@x402/stellar");
-  assert.equal(fixture.packageVersion, "2.23.0");
+  assert.equal(fixture.packageVersion, "2.29.0");
   assert.equal(
     packageJson.dependencies?.[fixture.package],
     fixture.packageVersion,

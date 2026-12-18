@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "sourcePackages": {
-    "stellar": "2.23.0",
-    "core": "2.23.0"
+    "stellar": "2.29.0",
+    "core": "2.29.0"
   },
   "mode": "offline_injected_ports",
   "observedAt": "2026-08-26T16:00:00.000Z",

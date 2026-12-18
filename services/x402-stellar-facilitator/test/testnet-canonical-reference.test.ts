@@ -45,8 +45,8 @@ interface ReferenceCase {
 interface ReferenceFixture {
   readonly schemaVersion: 1;
   readonly sourcePackages: {
-    readonly stellar: "2.23.0";
-    readonly core: "2.23.0";
+    readonly stellar: "2.29.0";
+    readonly core: "2.29.0";
   };
   readonly mode: "offline_injected_ports";
   readonly observedAt: string;

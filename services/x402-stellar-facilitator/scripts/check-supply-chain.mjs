@@ -13,8 +13,8 @@ const EXPECTED = Object.freeze({
   packageManager: "pnpm@11.19.0",
   dependencies: Object.freeze({
     "@stellar/stellar-sdk": "16.4.1",
-    "@x402/core": "2.23.0",
-    "@x402/stellar": "2.23.0",
+    "@x402/core": "2.29.0",
+    "@x402/stellar": "2.29.0",
   }),
   devDependencies: Object.freeze({
     "@types/node": "24.13.3",

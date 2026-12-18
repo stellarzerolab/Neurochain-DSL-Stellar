@@ -108,7 +108,7 @@ until consumption is persistent and restart-safe.
 The user approved this exact offline-only package boundary on 2026-08-22:
 
 - workspace: `services/x402-stellar-facilitator/`;
-- runtime dependencies: `@x402/stellar@2.23.0` and `@x402/core@2.23.0`;
+- runtime dependencies: `@x402/stellar@2.29.0` and `@x402/core@2.29.0`;
 - development dependencies: `typescript@5.9.3` and
   `@types/node@24.13.3`;
 - package manager: `pnpm@11.19.0`; checked runtime: Node.js 24.19.0;
@@ -156,7 +156,7 @@ harness under
 The checkpoint now implements the bounded local state port plus one-shot
 ephemeral credential and canonical supported/verify ports. The credential is
 created only in memory with `@stellar/stellar-sdk@16.4.1`; the pinned
-`@x402/stellar@2.23.0` client owns auth-entry construction/signing and the
+`@x402/stellar@2.29.0` client owns auth-entry construction/signing and the
 pinned facilitator owns verification. No settle call is available through the
 runner. The
 `LocalTestnetStateAdapter` stores schema-v2 admission state, allowlisted
@@ -238,7 +238,7 @@ capture gaps while leaving the wrong-dry-run-digest comparison as an explicit
 caller hazard. No existing schema-v1 local state record is rewritten, migrated
 or assigned a diagnostic.
 
-The canonical offline reference uses pinned `@x402/stellar@2.23.0` supported
+The canonical offline reference uses pinned `@x402/stellar@2.29.0` supported
 semantics and the same pure verify-result mapper used by the live adapter.
 Injected in-memory ports drive the harness and schema-v2 state adapter without
 creating a keypair or making an external request. The versioned fixture locks
@@ -249,7 +249,7 @@ payment payloads and signed XDR do not cross the public wrapper or state
 boundary.
 
 The verify-result stage additionally uses an exact allowlist of 30
-`invalidReason` codes inventoried from pinned `@x402/stellar@2.23.0`. A known
+`invalidReason` codes inventoried from pinned `@x402/stellar@2.29.0`. A known
 code becomes the optional public `detailCode`; missing, unknown, malformed and
 valid-but-wrong-payer results map to fixed local codes. Arbitrary upstream
 reason text, `invalidMessage` and exception content are never echoed. The

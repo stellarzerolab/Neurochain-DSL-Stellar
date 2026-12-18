@@ -47,10 +47,13 @@ verification or settlement semantics.
   build, and Node built-in tests;
 - Node built-in tests only;
 - Protocol 30 ledger header decoding with the pinned Stellar SDK 16.4.1.
+  The x402 packages use version 2.29.0 and the lock resolves Zod 4.6.7,
+  follow-redirects 1.16.3 and smol-toml 1.9.1. The dependency audit on
+  2026-12-18 reported zero advisories for the complete 49-package lock.
   A separately approved read-only Testnet contract-account experiment on
-  ledger 6316409 returned `isValid: true` from the exact facilitator with
+  ledger 6316486 returned `isValid: true` from the exact facilitator with
   a 75,000-stroop test ceiling. Its simulated fee including the base fee
-  was 60,120 stroops. The 50,000-stroop default rejected the same payload.
+  was 60,232 stroops. The 50,000-stroop default rejected the same payload.
   The experiment used an inert facilitator signer and submitted no payment.
 
 ## Authority boundary
@@ -257,7 +260,7 @@ XDR and payment material never cross the result boundary. The deterministic
 wire fixture is `fixtures/testnet-error-stages-v1.expected.json`.
 
 For `verify_result_validation`, the optional `detailCode` preserves only one
-of the 30 reason codes inventoried from pinned `@x402/stellar@2.23.0`, or a
+of the 30 reason codes inventoried from pinned `@x402/stellar@2.29.0`, or a
 fixed local code for missing, unrecognized, malformed or payer-mismatched
 results. Unknown `invalidReason` text and all `invalidMessage` content are
 discarded. The version/package drift fixture is

@@ -1,7 +1,7 @@
 const EXPECTED_PACKAGES = Object.freeze({
   "@stellar/stellar-sdk": "16.4.1",
-  "@x402/core": "2.23.0",
-  "@x402/stellar": "2.23.0",
+  "@x402/core": "2.29.0",
+  "@x402/stellar": "2.29.0",
   "@types/node": "24.13.3",
   typescript: "5.9.3",
 });

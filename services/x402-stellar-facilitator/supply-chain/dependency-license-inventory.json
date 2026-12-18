@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "source": "pnpm licenses list --json",
   "packageManager": "pnpm@11.19.0",
-  "lockfileSha256": "a5f910b79787f854937ec1b4b990928069ea506331500120ef2a2e528baa90e1",
+  "lockfileSha256": "84da0a1b2fdda66fa8835ce17b070ce6cb1fbf3f1b52f99456d09b148291adad",
   "policy": {
     "prohibitedLicenseFamilies": [
       "AGPL",
@@ -16,8 +16,8 @@
   "directDependencies": {
     "dependencies": {
       "@stellar/stellar-sdk": "16.4.1",
-      "@x402/core": "2.23.0",
-      "@x402/stellar": "2.23.0"
+      "@x402/core": "2.29.0",
+      "@x402/stellar": "2.29.0"
     },
     "devDependencies": {
       "@types/node": "24.13.3",
@@ -68,14 +68,14 @@
     },
     {
       "name": "@x402/core",
-      "version": "2.23.0",
+      "version": "2.29.0",
       "license": "Apache-2.0",
       "scope": "runtime",
       "direct": "runtime"
     },
     {
       "name": "@x402/stellar",
-      "version": "2.23.0",
+      "version": "2.29.0",
       "license": "Apache-2.0",
       "scope": "runtime",
       "direct": "runtime"
@@ -222,7 +222,7 @@
     },
     {
       "name": "follow-redirects",
-      "version": "1.16.0",
+      "version": "1.16.3",
       "license": "MIT",
       "scope": "runtime",
       "direct": false
@@ -341,7 +341,7 @@
     },
     {
       "name": "smol-toml",
-      "version": "1.8.0",
+      "version": "1.9.1",
       "license": "BSD-3-Clause",
       "scope": "runtime",
       "direct": false
@@ -369,7 +369,7 @@
     },
     {
       "name": "zod",
-      "version": "3.25.76",
+      "version": "4.6.7",
       "license": "MIT",
       "scope": "runtime",
       "direct": false
