@@ -55,8 +55,20 @@ aside details{padding-top:2px}
 aside details p{padding-bottom:18px}
 .links{flex-wrap:wrap;gap:10px 20px;margin-top:8px}
 a{color:var(--green);text-underline-offset:4px;font-weight:600;font-size:14px}
+.chain{margin:36px 0;padding:26px;background:white;border:1px solid var(--stroke);border-radius:16px}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding:0;list-style:none;margin:20px 0;counter-reset:step}
+.steps li{border:1px solid var(--stroke);padding:16px;border-radius:10px;display:grid;gap:7px;counter-increment:step}
+.steps li:before{content:counter(step);color:var(--green);font:600 14px/1.5 var(--mono)}
+.steps span,.chain-results span{color:var(--muted);font-size:14px}
+.chain-results{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0 20px}
+.chain-results div{padding:10px 0;border-top:1px solid var(--stroke);display:grid;gap:4px}
+.chain-results .chain-ok{color:var(--green);font-weight:700}
+.chain-digests dt{color:var(--muted);margin:12px 0 2px}
+.chain-digests dd{margin:0;font:14px/1.5 var(--mono)}
+.chain-note{padding-top:16px;border-top:1px solid var(--stroke);font-size:14px}
 footer{border-top:1px solid var(--stroke);font:12px/1.6 var(--mono);color:var(--muted);flex-wrap:wrap}
 @media(max-width:760px){
+ .steps,.chain-results{grid-template-columns:repeat(2,minmax(0,1fr))}
  .columns{grid-template-columns:1fr;gap:30px;margin:26px 0}
  .orbit{opacity:.42;top:-40px;right:-70px}
  header{flex-wrap:wrap;padding:16px 0}
@@ -68,6 +80,8 @@ footer{border-top:1px solid var(--stroke);font:12px/1.6 var(--mono);color:var(--
  aside{padding:21px}
 }
 @media(max-width:500px){
+ .steps,.chain-results{grid-template-columns:1fr}
+ .chain{padding:18px}
  .summary{grid-template-columns:1fr;gap:10px}
  .summary div{display:flex;align-items:center;justify-content:space-between}
  dd{margin:0}
@@ -105,6 +119,7 @@ footer{border-top:1px solid var(--stroke);font:12px/1.6 var(--mono);color:var(--
     <div><dt>Approval #1</dt><dd>Unused → <b>Used</b></dd></div>
   </dl>
 </div>
+{{CHAIN}}
 <div class="columns">
   <section>
     <h2>What if the agent changes the call?</h2>

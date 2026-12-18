@@ -65,7 +65,89 @@ export function runChecks() {
   return result.stdout;
 }
 
-export function renderReport(stdout, now) {
+export function runFullOrbitChain() {
+  const facilitator = resolve(root, 'services/x402-stellar-facilitator');
+  const build = spawnSync(process.execPath, ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.json'], {
+    cwd: facilitator, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  if (build.error) throw build.error;
+  if (build.status !== 0) {
+    process.stderr.write(build.stdout);
+    throw new Error('Facilitator build failed. Install the locked dependencies as documented.');
+  }
+  const result = spawnSync(process.execPath, ['scripts/check-exact-contract-account.mjs', '--full-orbit'], {
+    cwd: facilitator, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    process.stderr.write(result.stdout);
+    throw new Error('Full Orbit Bazaar/x402 integration failed.');
+  }
+  return result.stdout;
+}
+
+export function readChain(stdout) {
+  const prefix = 'FULL_ORBIT_CHAIN ';
+  const lines = stdout.split(/\r?\n/).filter(line => line.startsWith(prefix));
+  need(lines.length === 1, 'Expected exactly one Full Orbit chain result');
+  const chain = JSON.parse(lines[0].slice(prefix.length));
+  for (const key of ['callDigest', 'otherCallDigest', 'actionPlanHash', 'proofPlanHash', 'policyCommitment', 'paymentRequestDigest']) {
+    need(typeof chain[key] === 'string' && /^[0-9a-f]{64}$/.test(chain[key]), 'Invalid chain digest: ' + key);
+  }
+  need(chain.callDigest !== chain.otherCallDigest, 'The two Bazaar calls must have different bindings');
+  const expected = {
+    resource: 'https://offline.invalid/credits', network: 'stellar:testnet', assetSymbol: 'aaa', amount: '50000000',
+    policyVersion: 10, policyDecision: 'approved', exactVerify: 'accepted', proofVerification: 'soroban_sdk_verified',
+    settlement: 'simulated_success', payerBalanceBefore: '120000000', payerBalanceAfter: '70000000',
+    recipientBalanceAfter: '50000000', approvalUsed: true,
+    changedPrice: 'proof_binding_rejected', changedRecipient: 'policy_blocked', pending: 'settlement_pending',
+    wrongResource: 'payment_required', correct: 'service_call_authorized', replay: 'access_replay_blocked',
+    wrongResourceAfter: 'payment_required', grants: 1, serviceDispatch: false, networkCalls: 0,
+  };
+  for (const [key, value] of Object.entries(expected)) need(chain[key] === value, 'Invalid chain evidence: ' + key);
+  need(typeof chain.asset === 'string' && /^C[A-Z2-7]{55}$/.test(chain.asset), 'Invalid SDK asset address');
+  need(typeof chain.payTo === 'string' && /^G[A-Z2-7]{55}$/.test(chain.payTo), 'Invalid SDK recipient address');
+  return chain;
+}
+
+function renderChain(stdout) {
+  if (stdout === null) return '';
+  const chain = readChain(stdout);
+  return `<section class="chain">
+    <h2>One paid Bazaar request</h2>
+    <p>Five local SDK test tokens (${chain.assetSymbol}) to Alice. The same discovered payment terms reach the actual x402 verifier and the exact Rust service-access gate.</p>
+    <ol class="steps">
+      <li><b>Bazaar discovery</b><span>Exact resource identified · payment required</span></li>
+      <li><b>Typed ActionPlan</b><span>Purchase credits · 5 tokens · Alice</span></li>
+      <li><b>Deterministic policy</b><span>Approved · matching proof commitment, version ${chain.policyVersion}</span></li>
+      <li><b>Groth16 + owner approval</b><span>SDK verifier accepted the proof; transfer and approval use are atomic</span></li>
+      <li><b>x402 exact</b><span>Locked verifier accepted the direct transfer payload using local host evidence</span></li>
+      <li><b>Settlement and access</b><span>Simulated successful receipt · exact call bound before recording · one authorized service call</span></li>
+    </ol>
+    <div class="chain-results">
+      <div><b>Changed price</b><span>Proof binding rejected</span></div>
+      <div><b>Changed recipient</b><span>Policy blocked</span></div>
+      <div><b>Pending settlement</b><span>Access blocked</span></div>
+      <div><b>Different resource</b><span>Payment required</span></div>
+      <div><b>Correct paid call</b><span class="chain-ok">Authorized once</span></div>
+      <div><b>Replay</b><span>Access blocked</span></div>
+    </div>
+    <details><summary>Inspect the exact binding</summary>
+      <dl class="chain-digests"><dt>Resource</dt><dd><code>${chain.resource}</code></dd>
+      <dt>Token contract</dt><dd><code>${chain.asset}</code></dd>
+      <dt>Recipient</dt><dd><code>${chain.payTo}</code></dd>
+      <dt>ActionPlan hash</dt><dd><code>${chain.actionPlanHash}</code></dd>
+      <dt>Proof plan hash</dt><dd><code>${chain.proofPlanHash}</code></dd>
+      <dt>Policy commitment</dt><dd><code>${chain.policyCommitment}</code></dd>
+      <dt>Paid call digest</dt><dd><code>${chain.callDigest}</code></dd>
+      <dt>Other resource digest</dt><dd><code>${chain.otherCallDigest}</code></dd>
+      <dt>Verified x402 request digest</dt><dd><code>${chain.paymentRequestDigest}</code></dd></dl>
+    </details>
+    <p class="chain-note">The local Soroban SDK run supplies proof and transfer events for the offline x402 verification. Owner authorization and the ledger receipt use test fixtures. The SQLite journal consumes service access once; actual service delivery and network submission require separate authorization.</p>
+  </section>`;
+}
+
+export function renderReport(stdout, now, chainStdout = null) {
   const { tx, plan } = readRun(stdout);
   const rows = checks.map(([question, line, why]) => {
     const outcome = line.split(' -> ')[1];
@@ -75,23 +157,33 @@ export function renderReport(stdout, now) {
       '">' + label + '</span></summary><p>' + why + '</p><code>' + line + '</code></details>';
   }).join('\n');
   const report = readFileSync(new URL('report.html.in', import.meta.url), 'utf8')
-    .replaceAll('{{TX}}', tx).replaceAll('{{PLAN}}', plan).replace('{{RUN}}', now).replace('{{CASES}}', rows);
+    .replaceAll('{{TX}}', tx).replaceAll('{{PLAN}}', plan).replace('{{RUN}}', now).replace('{{CASES}}', rows)
+    .replace('{{CHAIN}}', renderChain(chainStdout));
   need(!report.includes('{{'), 'Unresolved report field');
   return report;
 }
 
 function main() {
+  const args = process.argv.slice(2);
+  need(args.length === 0 || (args.length === 1 && args[0] === '--transfer-only'), 'Expected no arguments or --transfer-only');
   console.log('NeuroChain   /   Full Orbit     ·     Offline verification');
   console.log('Building the locked Soroban tests. The first build can take several minutes.');
   const stdout = runChecks();
   process.stdout.write(stdout);
+  let chainStdout = null;
+  if (args.length === 0) {
+    console.log('Checking Bazaar discovery, ActionPlan, policy, Groth16, x402 exact and settled access.');
+    chainStdout = runFullOrbitChain();
+    process.stdout.write(chainStdout);
+  }
   const now = new Date().toISOString();
-  const report = renderReport(stdout, now);
+  const report = renderReport(stdout, now, chainStdout);
   const directory = resolve(root, 'target/full-orbit');
   mkdirSync(directory, { recursive: true });
   const file = resolve(directory, 'report-' + now.replaceAll(':', '-') + '.html');
   writeFileSync(file, report, { flag: 'wx' });
   console.log('Verified the recorded Testnet proof and effects. The separate SDK run paid Alice once.');
+  if (chainStdout !== null) console.log('The offline x402 payment evidence authorized exactly one matching Bazaar service call.');
   console.log('Open the offline report: ' + pathToFileURL(file).href);
 }
 

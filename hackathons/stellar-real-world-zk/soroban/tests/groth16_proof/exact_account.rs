@@ -185,9 +185,12 @@ fn run_exact_transfer(
     let env = Env::new_with_config(EnvTestConfig {
         capture_snapshot_at_drop: false,
     });
-    if wasm_ttl.is_some() {
-        env.ledger().set_sequence_number(10_000);
-    }
+    let network_id = env.crypto().sha256(&Bytes::from_slice(
+        &env,
+        b"Test SDF Network ; September 2015",
+    ));
+    env.ledger().set_network_id(network_id.to_array());
+    env.ledger().set_sequence_number(10_000);
     let experiment = match wasm_ttl {
         Some(WasmTtl::Experiment(scenario)) => Some(scenario),
         _ => None,
@@ -503,6 +506,13 @@ fn run_exact_transfer(
         "auth": authorization(5, amount, &seal).to_xdr_base64(xdr::Limits::none()).unwrap(),
         "events": diagnostic_events,
         "ledger": env.ledger().sequence(),
+        "networkId": hex::encode(env.ledger().network_id().to_array()),
+        "assetSymbol": token.symbol().to_string(),
+        "planHash": hex::encode(journal.action_plan_hash),
+        "payerBalanceBefore": funded.to_string(),
+        "payerBalanceAfter": (funded - amount).to_string(),
+        "recipientBalanceAfter": amount.to_string(),
+        "approvalUsed": approval_used(),
         "wasmCost": wasm_cost,
         "maintenanceCost": maintenance,
     });

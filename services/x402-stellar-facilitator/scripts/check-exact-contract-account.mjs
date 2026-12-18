@@ -27,8 +27,9 @@ const wasmTests = new Map([
   ["--ttl-at-threshold", ["direct_token_transfer_ttl_at_threshold", "at half-TTL threshold"]],
   ["--ttl-maintained", ["direct_token_transfer_after_separate_ttl_maintenance", "after separate 60-to-80-percent TTL maintenance"]],
 ]);
-assert.ok(args.length === 0 || (args.length === 1 && wasmTests.has(args[0])));
-const useWasm = args.length === 1;
+const fullOrbit = args[0] === "--full-orbit";
+assert.ok(args.length === 0 || (args.length === 1 && (fullOrbit || wasmTests.has(args[0]))));
+const useWasm = wasmTests.has(args[0]);
 const [hostTest, ttlScenario] = wasmTests.get(args[0]) ??
   ["direct_token_transfer_checks_proof_and_consumes_owner_approval_atomically", "native host"];
 const soroban = new URL("../../../hackathons/stellar-real-world-zk/soroban/", import.meta.url);
@@ -106,10 +107,26 @@ unsignedAuthorization.credentials().address().signatureExpirationLedger(0);
 // The facilitator address is inert and the Groth16 evidence is public.
 const facilitator = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 5));
 const events = snapshot.events.map((event) => xdr.DiagnosticEvent.fromXDR(event, "base64"));
-const requirements = {
+let requirements = {
   scheme: "exact", network: "stellar:testnet", asset, amount: amount.toString(),
   payTo, maxTimeoutSeconds: 60, extra: { areFeesSponsored: true },
 };
+
+let fullOrbitContext;
+let fullOrbitBridge;
+if (fullOrbit) {
+  assert.equal(snapshot.networkId, createHash("sha256").update(Networks.TESTNET).digest("hex"));
+  assert.equal(snapshot.approvalUsed, true);
+  assert.equal(snapshot.payerBalanceBefore, "120000000");
+  assert.equal(snapshot.payerBalanceAfter, "70000000");
+  assert.equal(snapshot.recipientBalanceAfter, amount.toString());
+  fullOrbitBridge = await import("./full-orbit-bazaar.mjs");
+  fullOrbitContext = fullOrbitBridge.prepareFullOrbitBazaar({
+    payer, asset, assetSymbol: snapshot.assetSymbol, amount: requirements.amount, payTo, network: requirements.network,
+  }, snapshot);
+  assert.deepEqual({ ...fullOrbitContext.original.payment, extra: requirements.extra }, requirements);
+  requirements = { ...fullOrbitContext.original.payment, extra: requirements.extra };
+}
 
 const http = require("node:http");
 const https = require("node:https");
@@ -232,7 +249,7 @@ try {
   assert.throws(() => new OfflineStellarExactClient({
     ...input, seal: new Uint8Array(),
   }), /requires proof evidence/);
-  const resource = { url: "https://offline.invalid/stellar-transfer-check" };
+  const resource = { url: fullOrbitContext?.original.binding.resourceUrl ?? "https://offline.invalid/stellar-transfer-check" };
   const challenge = {
     x402Version: 2,
     resource,
@@ -285,6 +302,12 @@ try {
   } else {
     assert.ok(withinExactCeiling);
     console.log("Stellar exact verify: accepted the adapter payload and local host events");
+  }
+  if (fullOrbit) {
+    assert.equal(result.isValid, true);
+    const chain = await fullOrbitBridge.finishFullOrbitBazaar(fullOrbitContext, payload, requirements, snapshot);
+    assert.deepEqual(blocked, []);
+    console.log("FULL_ORBIT_CHAIN " + JSON.stringify(chain));
   }
 } finally {
   for (const reset of restore.reverse()) reset();

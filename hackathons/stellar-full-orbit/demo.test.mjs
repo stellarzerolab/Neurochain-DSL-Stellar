@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readRun, renderReport, runChecks } from './demo.mjs';
+import { readChain, readRun, renderReport, runChecks, runFullOrbitChain } from './demo.mjs';
 
 const stdout = runChecks();
+const chainStdout = runFullOrbitChain();
 
 test('the real Rust output renders eight cases and one successful SDK transfer', () => {
   const { tx, plan } = readRun(stdout);
@@ -32,4 +33,31 @@ test('a repeated success line cannot stand in for a single transfer', () => {
   const success = stdout.split(/\r?\n/).find(line => line.includes('transferred 5 to Alice once'));
   assert.ok(success);
   assert.throws(() => readRun(success + '\n' + stdout), /duplicate/);
+});
+
+test('one report includes the actual bound offline Bazaar and x402 chain', () => {
+  const chain = readChain(chainStdout);
+  assert.equal(chain.proofPlanHash, 'e6cf4033bdaa406df5a74ba0d8c12824b610f5af3a6e24e7d7a72d940108416f');
+  assert.equal(chain.policyCommitment, 'af95bec2960530e649456bec8150372f07225ff8a46a0db19464a33fb70a27d6');
+  assert.equal(chain.grants, 1);
+  assert.equal(chain.correct, 'service_call_authorized');
+  assert.equal(chain.replay, 'access_replay_blocked');
+  const html = renderReport(stdout, new Date().toISOString(), chainStdout);
+  for (const fragment of ['One paid Bazaar request', 'Deterministic policy', 'Groth16 + owner approval', 'x402 exact', 'Authorized once', chain.callDigest, chain.paymentRequestDigest, chain.proofPlanHash]) {
+    assert.ok(html.includes(fragment), fragment);
+  }
+  assert.doesNotMatch(html, /\{\{|<script|<iframe|<link /i);
+});
+
+test('chain report rejects missing, duplicate or unsafe evidence', () => {
+  const chain = readChain(chainStdout);
+  assert.throws(() => readChain(''), /exactly one/);
+  assert.throws(() => readChain(chainStdout + '\n' + chainStdout), /exactly one/);
+  for (const change of [
+    { grants: 2 }, { networkCalls: 1 }, { serviceDispatch: true }, { exactVerify: 'rejected' },
+    { wrongResource: 'service_call_authorized' }, { replay: 'service_call_authorized' },
+    { otherCallDigest: chain.callDigest }, { policyCommitment: '<script>' }, { approvalUsed: false },
+  ]) {
+    assert.throws(() => readChain('FULL_ORBIT_CHAIN ' + JSON.stringify({ ...chain, ...change })));
+  }
 });

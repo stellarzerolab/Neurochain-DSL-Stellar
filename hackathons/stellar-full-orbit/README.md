@@ -32,19 +32,24 @@ at ledger 6316833. The actual charged fee was 51,396 stroops (0.0051396 XLM).
 The x402 facilitator rejected reuse of the settled payload.
 [Confirmed x402 settlement](https://stellar.expert/explorer/testnet/tx/b73c3f358b3627ad49939e027df0e6226ea548ca3f2b578df0da09aedcdf0f7e).
 
-The offline report below continues to reproduce the 16 December gate
-operation and local tests. The 18 December follow-up established exact
-payment settlement. A live Bazaar service delivery is still open.
+The offline report below reproduces the 16 December gate operation and
+the local SDK tests. It also walks one Bazaar service request through
+the NeuroChain ActionPlan, deterministic policy, Groth16 proof, x402
+exact verification and single-use settled access. The 18 December
+Testnet receipt is separate evidence of actual payment settlement.
 
 ## How to run
 
-From the repository root, use Rust with Cargo and Node.js (tested with
-Rust 1.93 and Node 24). No npm install, wallet, Stellar CLI, server or
-environment variables are required. The Soroban crate has its own lockfile.
-On a fresh machine, populate its cache once with network access.
+From the repository root, use Rust with Cargo, Node.js (tested with
+Rust 1.93 and Node 24) and pnpm for the facilitator dependencies.
+The Rust crates and TypeScript facilitator have their own lockfiles.
+On a fresh machine, populate the caches and install the locked dependencies
+once with network access.
 
 ```sh
+cargo fetch --locked
 cargo fetch --locked --manifest-path hackathons/stellar-real-world-zk/soroban/Cargo.toml
+pnpm --dir services/x402-stellar-facilitator install --frozen-lockfile
 ```
 
 With those dependencies cached, run this single offline command.
@@ -53,11 +58,53 @@ With those dependencies cached, run this single offline command.
 node hackathons/stellar-full-orbit/demo.mjs
 ```
 
-Allow several minutes for the first release build. Expect **2 passed**.
+Allow several minutes for the first release build. Expect **2 passed**
+from the transfer checks and one `FULL_ORBIT_CHAIN` result with `grants: 1`.
 Open the file URL printed at the end for an interactive report, or read the
 same checks in the terminal. The report is self-contained. Only the optional
 explorer links need internet access. A failed or incomplete run exits with an
 error and creates no new report.
+
+For the original transfer-only report with just the Soroban Cargo cache
+and Node, run `node hackathons/stellar-full-orbit/demo.mjs --transfer-only`.
+
+### The connected offline request
+
+The demo loads a local Bazaar catalog containing two services with identical
+payment terms. The successful native Soroban SDK test supplies the token
+contract, recipient, amount, authorization and contract events for the
+offline x402 RPC responses. The discovery result supplies those exact terms
+to the existing Rust intent slot builder, with a fixed `ContractInvoke`
+classification. The canonical typed ActionPlan covers `purchase_credits`.
+The deterministic evaluator runs the public synthetic policy for the
+bundled Groth16 proof. The plan hash, decision and policy commitment all
+match the proof journal. The SDK's real Groth16 verifier checks the proof,
+and the account consumes the simulated owner's exact approval with the
+direct token transfer, using the Testnet network ID in a local ledger.
+
+The x402 client adapter constructs its unsigned payload for the discovered
+resource. The pinned exact verifier checks the byte-identical authorization
+and SDK events through in-process RPC responses. The demo then reserves the
+verified payment-envelope digest and canonical Rust call digest together in
+a temporary SQLite journal before recording a simulated submission and
+ledger receipt. The Rust product reference coordinator checks discovery,
+policy, proof binding and the actual journal-backed access gate. Each
+access attempt opens a new process and SQLite connection.
+
+| Attempt | Observed result |
+| --- | --- |
+| Raise the price from five to six | Proof plan hash mismatch |
+| Substitute a different recipient | Deterministic policy blocked |
+| Payment pending | `settlement_pending` |
+| Other resource, same price and recipient | `payment_required` |
+| Exact original request with successful receipt | `service_call_authorized` |
+| Replay from a new process | `access_replay_blocked` |
+
+The only granted capability is one named service call. The SDK run uses
+local `aaa` tokens and simulated owner authorization. Settlement evidence is
+synthetic and the service is not dispatched. The actual Testnet receipts
+above remain independent historical evidence. Network requests, transaction
+signing and submission are absent from this demo.
 
 ### 1. Inspect the recorded Testnet operation
 
@@ -108,8 +155,9 @@ During the Testnet pilot, the missing approval, wrong network, wrong token,
 changed amount or recipient and replay were checked with RPC simulations.
 Only the successful transfer moved funds. Network-level archival and
 restoration still need a separate check. This demo makes no live RPC call.
-It covers the transfer step. Delivery of service credits, an agent with live
-wallet access and x402 settlement remain outside the offline report.
+These historical and SDK transfer checks cover the transfer step. The
+connected offline request above additionally checks x402 verification and
+single-use service authorization with simulated settlement.
 
 ## What changed for Full Orbit
 

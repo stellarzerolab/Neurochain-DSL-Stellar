@@ -142,6 +142,11 @@ one correct call receives service-call authorization. The subprocess bridge
 is confined to the test fixture; the Rust adapter accepts a trusted consumer
 and no live service dispatch is performed.
 
+The [Full Orbit demo](../../hackathons/stellar-full-orbit/README.md) also
+connects the actual Rust planning and policy evaluation to the SDK proof and
+locked exact verifier. Its `--full-orbit` probe mode is available after the
+TypeScript build as `node scripts/check-exact-contract-account.mjs --full-orbit`.
+
 For the separate Full Orbit comparison, run
 `node scripts/check-full-orbit-exact.mjs` with the pilot fixture present.
 After the TypeScript build, run
