@@ -1,2 +1,5 @@
 # Keep exact human-readable product fixtures byte-stable across Git checkouts.
 examples/product_local_quickstart/*.txt text eol=lf
+# Supply-chain verification hashes the lockfile and compares the inventory bytes.
+services/x402-stellar-facilitator/pnpm-lock.yaml text eol=lf
+services/x402-stellar-facilitator/supply-chain/dependency-license-inventory.json text eol=lf

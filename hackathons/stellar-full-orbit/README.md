@@ -49,10 +49,24 @@ once with network access.
 ```sh
 cargo fetch --locked
 cargo fetch --locked --manifest-path hackathons/stellar-real-world-zk/soroban/Cargo.toml
-pnpm --dir services/x402-stellar-facilitator install --frozen-lockfile
+pnpm --dir services/x402-stellar-facilitator install --frozen-lockfile --ignore-scripts
 ```
 
-With those dependencies cached, run this single offline command.
+With the dependencies already cached, an untouched checkout can prepare
+its own Node dependency tree entirely offline:
+
+```sh
+pnpm --dir services/x402-stellar-facilitator install --offline --frozen-lockfile --ignore-scripts
+pnpm --dir services/x402-stellar-facilitator run check:supply-chain
+```
+
+To check the Cargo cache for the current machine, add `--offline` and
+`--target` with the host triple printed by `rustc -vV` to both `cargo fetch`
+commands above. For example, on 64-bit Windows with MSVC the triple is
+`x86_64-pc-windows-msvc`. The demo builds both Rust crates with
+`--offline --locked` for the local host.
+
+Then run this single offline command.
 
 ```sh
 node hackathons/stellar-full-orbit/demo.mjs
