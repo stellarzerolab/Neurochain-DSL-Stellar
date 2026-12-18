@@ -17,18 +17,21 @@ const {
 } = require("@stellar/stellar-sdk");
 
 const args = process.argv.slice(2);
-assert.ok(args.length === 0 ||
-  (args.length === 1 && ["--wasm", "--wasm-preextended"].includes(args[0])));
+const wasmTests = new Map([
+  ["--wasm", ["direct_token_transfer_through_wasm_measures_resources", "initial verifier state"]],
+  ["--wasm-preextended", ["direct_token_transfer_through_wasm_after_ttl_extension_measures_resources", "preextended verifier state"]],
+  ["--ttl-baseline", ["direct_token_transfer_ttl_baseline", "aged verifier state, baseline renewal"]],
+  ["--ttl-experiment", ["direct_token_transfer_ttl_experiment", "same aged state, half-TTL threshold"]],
+  ["--ttl-above-threshold", ["direct_token_transfer_ttl_above_threshold", "one ledger above half-TTL threshold"]],
+  ["--ttl-at-threshold", ["direct_token_transfer_ttl_at_threshold", "at half-TTL threshold"]],
+]);
+assert.ok(args.length === 0 || (args.length === 1 && wasmTests.has(args[0])));
 const useWasm = args.length === 1;
-const preextended = args[0] === "--wasm-preextended";
+const [hostTest, ttlScenario] = wasmTests.get(args[0]) ??
+  ["direct_token_transfer_checks_proof_and_consumes_owner_approval_atomically", "native host"];
 const soroban = new URL("../../../hackathons/stellar-real-world-zk/soroban/", import.meta.url);
 const wasmPath = process.env.NEUROCHAIN_SOROBAN_PILOT_WASM_DIR ??
   fileURLToPath(new URL("target/wasm32v1-none/release/", soroban));
-const hostTest = preextended
-  ? "direct_token_transfer_through_wasm_after_ttl_extension_measures_resources"
-  : useWasm
-    ? "direct_token_transfer_through_wasm_measures_resources"
-    : "direct_token_transfer_checks_proof_and_consumes_owner_approval_atomically";
 const marker = "OFFLINE_EXACT_HOST ";
 const host = spawnSync("cargo", [
   "test", "--offline", "--locked", "--quiet", "--test", "groth16_proof", hostTest,
@@ -238,7 +241,7 @@ try {
     }
     console.log(JSON.stringify({
       feeSchedule: "Soroban SDK 25.1.0 built-in historical Pubnet estimate",
-      ttlScenario: preextended ? "preextended verifier state" : "initial verifier state",
+      ttlScenario,
       ...wasmCost,
       baseFeeStroops: Number(BASE_FEE),
       estimatedTotalStroops: feeWithBase,

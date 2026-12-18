@@ -1,4 +1,4 @@
-param([switch]$IncludeExactAccount)
+param([switch]$IncludeExactAccount, [switch]$IncludeTtlExperiment)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -54,7 +54,7 @@ Invoke-LockedWasmBuild -Manifest $buildManifest -Packages @('groth16-verifier', 
 # Build the test contracts against the attestation contract's compiled ABI.
 Copy-Item -LiteralPath (Join-Path $wasmDir 'neurochain_zk_guardrail_soroban.wasm') -Destination $buildDir
 $contracts = [ordered]@{ soroban_pilot_transfer_gate = 'transfer_gate.rs' }
-if ($IncludeExactAccount) {
+if ($IncludeExactAccount -or $IncludeTtlExperiment) {
     $contracts['soroban_exact_test_account'] = 'exact_account_contract.rs'
 }
 $files = @('neurochain_zk_guardrail_soroban.wasm', 'risc0_router.wasm', 'groth16_verifier.wasm')
@@ -66,6 +66,23 @@ foreach ($name in $contracts.Keys) {
     [IO.File]::WriteAllText($buildManifest, $contractManifest, $utf8)
     Invoke-LockedWasmBuild -Manifest $buildManifest
     $files += "$name.wasm"
+}
+
+if ($IncludeTtlExperiment) {
+    # Compile a separate experimental artifact from the exact attestation
+    # source. The standard library source and standard WASM stay intact.
+    $source = [IO.File]::ReadAllText($libPath)
+    $original = 'env.storage().instance().extend_ttl(max_ttl, max_ttl);'
+    if ([regex]::Matches($source, [regex]::Escape($original)).Count -ne 1) {
+        throw 'Expected exactly one attestation instance TTL renewal'
+    }
+    $experimentPath = (Join-Path $buildDir 'attestation_ttl_experiment.rs').Replace('\', '/')
+    $experiment = $source.Replace($original, 'env.storage().instance().extend_ttl(max_ttl / 2, max_ttl);')
+    [IO.File]::WriteAllText($experimentPath, $experiment, $utf8)
+    $experimentManifest = $manifest.Replace('[lib]', ('[lib]' + "`n" + 'name = "neurochain_zk_guardrail_soroban_ttl_experiment"' + "`n" + 'path = "' + $experimentPath + '"'))
+    [IO.File]::WriteAllText($buildManifest, $experimentManifest, $utf8)
+    Invoke-LockedWasmBuild -Manifest $buildManifest
+    $files += 'neurochain_zk_guardrail_soroban_ttl_experiment.wasm'
 }
 
 foreach ($file in $files) {

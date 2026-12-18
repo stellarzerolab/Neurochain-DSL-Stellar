@@ -125,6 +125,20 @@ The probes meter the full WASM proof and transfer path. They pass the SDK's
 historical Pubnet fee estimate to the pinned verifier and show its decision
 at the default ceiling. The second probe extends verifier state before
 metering the payment. See [the fee comparison](../../docs/x402_facilitator_phase3.md#wasm-resource-and-fee-comparison).
+
+For the isolated attestation TTL comparison, build from the repository root
+with `-IncludeTtlExperiment` in place of `-IncludeExactAccount`. Then run
+these probes in the facilitator workspace after the TypeScript build.
+
+```text
+node scripts/check-exact-contract-account.mjs --ttl-baseline
+node scripts/check-exact-contract-account.mjs --ttl-experiment
+node scripts/check-exact-contract-account.mjs --ttl-above-threshold
+node scripts/check-exact-contract-account.mjs --ttl-at-threshold
+```
+
+The optional build produces a separate experimental attestation WASM.
+See [the TTL comparison](../../docs/x402_facilitator_phase3.md#attestation-ttl-experiment).
 See [recovery and protocol boundaries](../../docs/x402_facilitator_phase3.md#offline-recovery-of-the-submitted-transaction).
 
 The local testnet adapter writes schema-v2 records beneath the ignored

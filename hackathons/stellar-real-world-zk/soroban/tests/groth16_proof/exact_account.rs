@@ -41,10 +41,98 @@ fn direct_token_transfer_through_wasm_after_ttl_extension_measures_resources() {
     run_wasm_transfer(WasmTtl::Preextended);
 }
 
+#[test]
+#[ignore = "requires locally built Soroban WASM binaries"]
+fn direct_token_transfer_ttl_baseline() {
+    run_wasm_transfer(WasmTtl::Experiment(TtlExperiment::BaselineAged));
+}
+
+#[test]
+#[ignore = "requires locally built Soroban WASM binaries"]
+fn direct_token_transfer_ttl_experiment() {
+    run_wasm_transfer(WasmTtl::Experiment(TtlExperiment::HalfAged));
+}
+
+#[test]
+#[ignore = "requires locally built Soroban WASM binaries"]
+fn direct_token_transfer_ttl_above_threshold() {
+    run_wasm_transfer(WasmTtl::Experiment(TtlExperiment::HalfAbove));
+}
+
+#[test]
+#[ignore = "requires locally built Soroban WASM binaries"]
+fn direct_token_transfer_ttl_at_threshold() {
+    run_wasm_transfer(WasmTtl::Experiment(TtlExperiment::HalfAt));
+}
+
 #[derive(Clone, Copy)]
 enum WasmTtl {
     Initial,
     Preextended,
+    Experiment(TtlExperiment),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TtlExperiment {
+    BaselineAged,
+    HalfAged,
+    HalfAbove,
+    HalfAt,
+}
+
+impl TtlExperiment {
+    fn starting_ttl(self, max_ttl: u32) -> u32 {
+        match self {
+            // Same shortfall observed on Testnet on 2026-12-18.
+            Self::BaselineAged | Self::HalfAged => max_ttl - 25_326,
+            Self::HalfAbove => max_ttl / 2 + 1,
+            Self::HalfAt => max_ttl / 2,
+        }
+    }
+
+    fn expects_renewal(self) -> bool {
+        matches!(self, Self::BaselineAged | Self::HalfAt)
+    }
+}
+
+fn attestation_ttls(
+    snapshot: &soroban_ledger_snapshot::LedgerSnapshot,
+    guardrail: &Address,
+) -> (u32, u32) {
+    let address: xdr::ScAddress = guardrail.into();
+    let (instance_ttl, hash) = snapshot
+        .ledger_entries
+        .iter()
+        .find_map(|(key, (entry, live_until))| {
+            let xdr::LedgerKey::ContractData(data) = key.as_ref() else {
+                return None;
+            };
+            if data.contract != address || data.key != xdr::ScVal::LedgerKeyContractInstance {
+                return None;
+            }
+            let xdr::LedgerEntryData::ContractData(data) = &entry.data else {
+                panic!("expected attestation contract data")
+            };
+            let xdr::ScVal::ContractInstance(instance) = &data.val else {
+                panic!("expected attestation instance")
+            };
+            let xdr::ContractExecutable::Wasm(hash) = &instance.executable else {
+                panic!("expected WASM attestation")
+            };
+            Some((live_until.unwrap() - snapshot.sequence_number, hash))
+        })
+        .expect("attestation instance");
+    let code_ttl = snapshot
+        .ledger_entries
+        .iter()
+        .find_map(|(key, (_, live_until))| {
+            let xdr::LedgerKey::ContractCode(code) = key.as_ref() else {
+                return None;
+            };
+            (code.hash == *hash).then(|| live_until.unwrap() - snapshot.sequence_number)
+        })
+        .expect("attestation code");
+    (instance_ttl, code_ttl)
 }
 
 fn run_wasm_transfer(ttl: WasmTtl) {
@@ -54,8 +142,13 @@ fn run_wasm_transfer(ttl: WasmTtl) {
     );
     let verifier = std::fs::read(path.join("groth16_verifier.wasm")).expect("verifier WASM");
     let router = std::fs::read(path.join("risc0_router.wasm")).expect("router WASM");
-    let attestation =
-        std::fs::read(path.join("neurochain_zk_guardrail_soroban.wasm")).expect("attestation WASM");
+    let attestation_file = if matches!(ttl, WasmTtl::Experiment(scenario) if scenario != TtlExperiment::BaselineAged)
+    {
+        "neurochain_zk_guardrail_soroban_ttl_experiment.wasm"
+    } else {
+        "neurochain_zk_guardrail_soroban.wasm"
+    };
+    let attestation = std::fs::read(path.join(attestation_file)).expect("attestation WASM");
     let account =
         std::fs::read(path.join("soroban_exact_test_account.wasm")).expect("account WASM");
     run_exact_transfer(
@@ -79,6 +172,17 @@ fn run_exact_transfer(
     });
     if wasm_ttl.is_some() {
         env.ledger().set_sequence_number(10_000);
+    }
+    let experiment = match wasm_ttl {
+        Some(WasmTtl::Experiment(scenario)) => Some(scenario),
+        _ => None,
+    };
+    if experiment.is_some() {
+        // TTL settings recorded on Testnet on 2026-12-18. CPU and fee
+        // metering still use the locked SDK's local model.
+        env.ledger().set_max_entry_ttl(3_110_400);
+        env.ledger().set_min_persistent_entry_ttl(120_960);
+        env.ledger().set_min_temp_entry_ttl(720);
     }
     let fixture: Groth16Fixture = serde_json::from_str(include_str!(
         "../../../fixtures/groth16_soroban_transfer.json"
@@ -107,11 +211,12 @@ fn run_exact_transfer(
             &BytesN::from_array(&env, &super::super::CURRENT_SELECTOR),
             &verifier_id,
         );
+    let image_id = BytesN::from_array(&env, &decode_digest(&fixture.image_id_hex));
     let guardrail = super::register_guardrail_contract(
         &env,
         attestation,
-        router_id,
-        BytesN::from_array(&env, &decode_digest(&fixture.image_id_hex)),
+        router_id.clone(),
+        image_id.clone(),
         &journal,
     );
 
@@ -214,9 +319,37 @@ fn run_exact_transfer(
         }])
         .mint(&payer, &funded);
 
+    if let Some(scenario) = experiment {
+        // Prepare the same non-attestation verifier state for all cases.
+        let digest: BytesN<32> = env
+            .crypto()
+            .sha256(&Bytes::from_slice(&env, &journal_raw))
+            .into();
+        super::RiscZeroVerifierRouterClient::new(&env, &router_id).verify(
+            &Bytes::from_slice(&env, &seal),
+            &image_id,
+            &digest,
+        );
+        let start = scenario.starting_ttl(env.storage().max_ttl());
+        env.as_contract(&guardrail, || {
+            env.storage().instance().extend_ttl(start, start)
+        });
+        assert_eq!(
+            attestation_ttls(&env.to_ledger_snapshot(), &guardrail),
+            (start, start)
+        );
+    }
+    let ttl_before_invalid =
+        experiment.map(|_| attestation_ttls(&env.to_ledger_snapshot(), &guardrail));
     assert!(transfer(3, amount + 1, &seal).is_err());
     assert!(transfer(4, amount, &invalid_seal).is_err());
     assert_eq!(state(), (funded, 0, Some(false)));
+    if let Some(expected) = ttl_before_invalid {
+        assert_eq!(
+            attestation_ttls(&env.to_ledger_snapshot(), &guardrail),
+            expected
+        );
+    }
     if matches!(wasm_ttl, Some(WasmTtl::Preextended)) {
         // Warm the already deployed verifier state with an ordinary
         // verification call. The exact account's approval remains unused.
@@ -235,6 +368,23 @@ fn run_exact_transfer(
         let resources = meter.resources();
         let fee = meter.fee();
         let after_snapshot = env.to_ledger_snapshot();
+        let ttl_result = experiment.map(|scenario| {
+            let max_ttl = env.storage().max_ttl();
+            let before = attestation_ttls(&before_snapshot, &guardrail);
+            let after = attestation_ttls(&after_snapshot, &guardrail);
+            let initial = scenario.starting_ttl(max_ttl);
+            let target = if scenario.expects_renewal() { max_ttl } else { initial };
+            assert_eq!(before, (initial, initial));
+            assert_eq!(after, (target, target));
+            serde_json::json!({
+                "instanceBefore": before.0,
+                "codeBefore": before.1,
+                "instanceAfter": after.0,
+                "codeAfter": after.1,
+                "maxTtl": max_ttl,
+                "threshold": if scenario == TtlExperiment::BaselineAged { max_ttl } else { max_ttl / 2 },
+            })
+        });
         let before_entries: std::collections::BTreeMap<_, _> =
             before_snapshot.ledger_entries.into_iter().collect();
         let persistent_ttl_extensions = after_snapshot
@@ -254,7 +404,10 @@ fn run_exact_transfer(
                         .is_some_and(|(_, ttl_before)| ttl_after > ttl_before)
             })
             .count();
-        if matches!(wasm_ttl, Some(WasmTtl::Preextended)) {
+        if let Some(scenario) = experiment {
+            assert_eq!(persistent_ttl_extensions, if scenario.expects_renewal() { 2 } else { 0 });
+            assert_eq!(fee.persistent_entry_rent > 0, scenario.expects_renewal());
+        } else if matches!(wasm_ttl, Some(WasmTtl::Preextended)) {
             assert_eq!(persistent_ttl_extensions, 0);
             assert_eq!(fee.persistent_entry_rent, 0);
         } else {
@@ -276,6 +429,7 @@ fn run_exact_transfer(
             "persistentRentStroops": fee.persistent_entry_rent,
             "temporaryRentStroops": fee.temporary_entry_rent,
             "resourceFeeStroops": fee.total,
+            "attestationTtl": ttl_result,
         })
     });
     let events = env.events().all();

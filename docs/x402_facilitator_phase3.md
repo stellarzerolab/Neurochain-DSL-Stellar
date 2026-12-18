@@ -232,6 +232,38 @@ default ceiling. Both offline scenarios returned
 was 3.62 times the ceiling. Testnet requires a separate simulation with
 its current ledger state and fee schedule.
 
+### Attestation TTL experiment
+
+The optional offline `-IncludeTtlExperiment` build preserves the canonical
+attestation and compiles a separate WASM with the instance and code renewal
+threshold set to half the maximum TTL. The four probes use the TTL settings
+observed on Testnet on 2026-12-18 and the SDK's historical Pubnet fee model.
+Non-attestation verifier state is prepared identically for the comparison.
+
+| Case | Attestation TTL before | TTL after | CPU instructions | Estimated stroops incl. base fee |
+|---|---:|---:|---:|---:|
+| Current renewal | 3,085,074 | 3,110,400 | 37,651,885 | 67,682,511 |
+| Experimental renewal, same state | 3,085,074 | 3,085,074 | 37,646,083 | 181,113 |
+| One ledger above the threshold | 1,555,201 | 1,555,201 | 37,646,083 | 181,113 |
+| At the threshold | 1,555,200 | 3,110,400 | 37,651,893 | 4,144,928,703 |
+
+Both the attestation instance and code followed the measured TTL transitions.
+The reduced ordinary transfer estimate is 99.73% below the baseline at the
+same starting TTL. The threshold distributes renewals over time. A transfer
+at the threshold still pays for a large extension, so renewal budgeting is
+necessary. The pinned exact verifier rejected all four historical estimates
+at its 50,000-stroop ceiling.
+
+Each probe verified the genuine proof, consumed the approval on a five-token
+transfer, rejected a missing approval, an invalid proof, a changed amount
+and replay, and rolled back the approval on insufficient balance. Ledger
+snapshots confirmed that the changed-amount and invalid-proof attempts
+left the prepared attestation TTL unchanged. Applying the previously
+observed Testnet rate of 3 stroops per 10,000 instructions to the ordinary
+transfer's metered instructions gives 11,294 stroops for CPU alone.
+Current Testnet total execution costs need a separate simulation of the
+candidate.
+
 The root `x402_bazaar_paid_call` integration test also compares two cataloged
 MCP resources with identical payment terms. A settled grant in the test
 adapter authorizes the bound resource once. The other resource returns
