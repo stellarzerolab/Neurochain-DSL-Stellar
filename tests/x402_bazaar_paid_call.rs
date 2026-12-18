@@ -1,11 +1,12 @@
-use std::{collections::VecDeque, fs, path::Path};
+use std::{collections::VecDeque, fs, path::Path, process::Command};
 
 use neurochain::{
     x402_bazaar::{BazaarCatalog, BazaarCatalogCandidate},
     x402_bazaar_paid_call::{
         bazaar_mcp_paid_call_result, execute_bazaar_mcp_paid_call, BazaarMcpPaidCallResult,
         BazaarPaidCallAccessDecision, BazaarPaidCallAccessGate, BazaarPaidCallAuthority,
-        BazaarPaidCallBinding, BAZAAR_MCP_PAID_CALL_TOOL, BAZAAR_PAID_CALL_SCHEMA_VERSION,
+        BazaarPaidCallBinding, BazaarSettlementAccessGate, BAZAAR_MCP_PAID_CALL_TOOL,
+        BAZAAR_PAID_CALL_SCHEMA_VERSION,
     },
 };
 use serde_json::{json, Value};
@@ -263,6 +264,132 @@ fn settled_access_matches_only_the_paid_resource_with_identical_payment_terms() 
 }
 
 #[test]
+fn journal_access_adapter_rejects_malformed_or_unavailable_receipts() {
+    let catalog = catalog();
+    let invalid_responses = [
+        None,
+        Some(json!({"status": "authorized"})),
+        Some(json!({"status": "authorized", "transactionHash": "invalid", "ledger": 42})),
+        Some(json!({"status": "authorized", "transactionHash": "B".repeat(64), "ledger": 42})),
+        Some(json!({"status": "authorized", "transactionHash": "b".repeat(64), "ledger": 0})),
+        Some(json!({"status": "authorized", "transactionHash": "b".repeat(64), "ledger": 42.5})),
+        Some(
+            json!({"status": "authorized", "transactionHash": "b".repeat(64), "ledger": 42, "unexpected": true}),
+        ),
+        Some(json!({"status": "unknown"})),
+    ];
+    for response in invalid_responses {
+        let mut gate = BazaarSettlementAccessGate::new(|_| response.clone());
+        let result =
+            execute_bazaar_mcp_paid_call(Some(&catalog), Some(&mut gate), fixture_arguments());
+        assert_eq!(result.code, "access_gate_unavailable");
+        assert_no_authority(&result);
+    }
+}
+
+// The subprocess boundary belongs only to this conformance test. The Rust
+// runtime accepts an injected trusted consumer, with no executable or shell
+// selected by MCP arguments. Each Node invocation opens a fresh SQLite handle.
+fn journal_fixture(mode: &str, path: &Path, binding: &BazaarPaidCallBinding) -> Option<Value> {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("services/x402-stellar-facilitator/dist/test/fixtures/bazaar-rust-access.js");
+    let output = Command::new("node")
+        .arg(script)
+        .arg(mode)
+        .arg(path)
+        .arg(&binding.network)
+        .arg(&binding.call_digest)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    serde_json::from_slice(&output.stdout).ok()
+}
+
+#[test]
+#[ignore = "requires the locally built TypeScript facilitator fixture; see its README"]
+fn settled_journal_access_opens_only_the_exact_rust_bazaar_call_once() {
+    let directory = tempfile::tempdir().expect("temporary settlement journal directory");
+    let path = directory.path().join("settlement.sqlite");
+    let first_resource = read_candidate("mcp_tool.json");
+    let mut second_resource = first_resource.clone();
+    second_resource.resource.url = "https://api.example.com/other-mcp".to_string();
+    let mut catalog = BazaarCatalog::default();
+    let first = catalog
+        .insert(first_resource, 1_723_000_001)
+        .unwrap()
+        .clone();
+    let second = catalog.insert(second_resource, 1_723_000_001).unwrap();
+    assert_eq!(first.payment, second.payment);
+    assert_eq!(first.input, second.input);
+
+    let request_a = fixture_arguments();
+    assert_eq!(request_a["resourceKey"], first.key.0);
+    let mut request_b = request_a.clone();
+    request_b["resourceKey"] = json!(second.key.0);
+    let mut recorder = RecordingGate::with([BazaarPaidCallAccessDecision::PaymentRequired; 2]);
+    for request in [&request_a, &request_b] {
+        let result =
+            execute_bazaar_mcp_paid_call(Some(&catalog), Some(&mut recorder), request.clone());
+        assert_eq!(result.code, "payment_required");
+        assert_no_authority(&result);
+    }
+    let [binding_a, binding_b] = recorder.bindings.as_slice() else {
+        panic!("both requests must reach the settled-access gate");
+    };
+    assert_eq!(binding_a.arguments_digest, binding_b.arguments_digest);
+    assert_eq!(binding_a.request_id, binding_b.request_id);
+    assert_ne!(binding_a.call_digest, binding_b.call_digest);
+
+    // Reserve the exact Rust binding before recording the synthetic submission.
+    assert_eq!(
+        journal_fixture("record", &path, binding_a),
+        Some(json!({"status": "recorded"}))
+    );
+    let run = |mode: &str, request: &Value| {
+        let mut gate =
+            BazaarSettlementAccessGate::new(|binding| journal_fixture(mode, &path, binding));
+        execute_bazaar_mcp_paid_call(Some(&catalog), Some(&mut gate), request.clone())
+    };
+    let pending = run("pending", &request_a);
+    assert_eq!(pending.code, "settlement_pending");
+    assert_no_authority(&pending);
+    // Try B first; the grant for A has not yet been consumed.
+    let wrong = run("consume", &request_b);
+    assert_eq!(wrong.code, "payment_required");
+    assert_no_authority(&wrong);
+
+    // Competing Rust gates open independent SQLite connections. Exactly one
+    // of the two attempts can consume the pre-bound grant.
+    let results = std::thread::scope(|scope| {
+        let first = scope.spawn(|| run("consume", &request_a));
+        let second = scope.spawn(|| run("consume", &request_a));
+        [first.join().unwrap(), second.join().unwrap()]
+    });
+    let authorized = results
+        .iter()
+        .find(|result| result.ok)
+        .expect("one authorized call");
+    assert_eq!(results.iter().filter(|result| result.ok).count(), 1);
+    assert_eq!(authorized.code, "service_call_authorized");
+    assert_eq!(authorized.data.as_ref(), Some(binding_a));
+    let mut expected = serde_json::to_value(BazaarPaidCallAuthority::default()).unwrap();
+    expected["serviceCallAllowed"] = json!(true);
+    assert_eq!(authority_value(authorized), expected);
+    let blocked = results.iter().find(|result| !result.ok).unwrap();
+    assert_eq!(blocked.code, "access_replay_blocked");
+    assert_no_authority(blocked);
+
+    let replay = run("consume", &request_a);
+    assert_eq!(replay.code, "access_replay_blocked");
+    assert_no_authority(&replay);
+    let wrong_after = run("consume", &request_b);
+    assert_eq!(wrong_after.code, "payment_required");
+    assert_no_authority(&wrong_after);
+}
+
+#[test]
 fn payment_and_settlement_states_have_stable_fail_closed_outcomes() {
     let catalog = catalog();
     let contract = read_value(PAID_CALL_FIXTURE_DIR, "outcome_contract.json");
@@ -298,6 +425,15 @@ fn payment_and_settlement_states_have_stable_fail_closed_outcomes() {
         assert!(!result.reason.is_empty());
         assert_eq!(result.data, None);
         assert_no_authority(&result);
+
+        let mut journal_gate =
+            BazaarSettlementAccessGate::new(|_| Some(json!({"status": expected["code"]})));
+        let journal_result = execute_bazaar_mcp_paid_call(
+            Some(&catalog),
+            Some(&mut journal_gate),
+            fixture_arguments(),
+        );
+        assert_eq!(journal_result, result);
     }
 }
 

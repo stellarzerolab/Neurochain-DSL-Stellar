@@ -124,6 +124,24 @@ atomically marks that exact grant used. The tests block resource, payment
 and network mismatches, replay and attempts to turn an earlier payment-only
 reservation into a Bazaar grant. Existing version-1 receipts remain readable.
 
+The Rust `BazaarSettlementAccessGate` passes the canonical call binding to a
+trusted journal consumer and maps its receipt to the existing paid-call
+access decision. Exercise the cross-language integration with the locked,
+installed dependencies from the repository root:
+
+```powershell
+pnpm --dir services/x402-stellar-facilitator run build
+cargo test --locked --offline --test x402_bazaar_paid_call settled_journal_access_opens_only_the_exact_rust_bazaar_call_once -- --ignored
+```
+
+The test uses two cataloged resources with identical payment terms and tool
+arguments, a synthetic settlement receipt, and a temporary SQLite journal.
+It checks pending settlement, rejects the other resource before consumption,
+races two Rust callers, and checks replay after reopening the journal. Only
+one correct call receives service-call authorization. The subprocess bridge
+is confined to the test fixture; the Rust adapter accepts a trusted consumer
+and no live service dispatch is performed.
+
 For the separate Full Orbit comparison, run
 `node scripts/check-full-orbit-exact.mjs` with the pilot fixture present.
 After the TypeScript build, run

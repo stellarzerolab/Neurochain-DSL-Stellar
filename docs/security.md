@@ -209,6 +209,14 @@ client, signer, dispatcher, or submit function. See
 `docs/x402_local_reference_path.md` and
 `tests/x402_local_reference_path.rs` for the machine-checked boundary.
 
+The offline `BazaarSettlementAccessGate` passes the canonical Rust binding to
+an injected trusted settlement-journal consumer. That consumer must use the
+original pre-bound x402 payment request and independent ledger observation;
+its atomic journal update is the source of the single-use access decision.
+Missing or malformed responses yield `access_gate_unavailable`. The
+cross-language conformance test uses a temporary SQLite journal and synthetic
+settlement evidence, with the subprocess bridge confined to the test.
+
 ```yaml
 name: Security & Quality
 

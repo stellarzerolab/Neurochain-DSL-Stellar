@@ -60,6 +60,74 @@ pub trait BazaarPaidCallAccessGate {
     ) -> BazaarPaidCallAccessDecision;
 }
 
+/// Adapts the settlement journal's result to the Rust access gate. The trusted
+/// caller must consume the journal grant for the supplied canonical binding
+/// using the pre-reserved payment request and independent ledger observation.
+/// A missing or malformed response grants no authority.
+pub struct BazaarSettlementAccessGate<F> {
+    consume: F,
+}
+
+impl<F> BazaarSettlementAccessGate<F>
+where
+    F: FnMut(&BazaarPaidCallBinding) -> Option<Value>,
+{
+    pub fn new(consume: F) -> Self {
+        Self { consume }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+enum BazaarJournalAccessResult {
+    Authorized {
+        #[serde(rename = "transactionHash")]
+        transaction_hash: String,
+        ledger: u32,
+    },
+    PaymentRequired,
+    SettlementPending,
+    SettlementRejected,
+    SettlementOutcomeUnknown,
+    AccessReplayBlocked,
+    AccessGateUnavailable,
+}
+
+impl<F> BazaarPaidCallAccessGate for BazaarSettlementAccessGate<F>
+where
+    F: FnMut(&BazaarPaidCallBinding) -> Option<Value>,
+{
+    fn consume_settled_access(
+        &mut self,
+        binding: &BazaarPaidCallBinding,
+    ) -> BazaarPaidCallAccessDecision {
+        use BazaarJournalAccessResult as Journal;
+        use BazaarPaidCallAccessDecision as Decision;
+
+        let response =
+            (self.consume)(binding).and_then(|value| serde_json::from_value::<Journal>(value).ok());
+        match response {
+            Some(Journal::Authorized {
+                transaction_hash,
+                ledger,
+            }) if ledger > 0
+                && transaction_hash.len() == 64
+                && transaction_hash
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) =>
+            {
+                Decision::Authorized
+            }
+            Some(Journal::PaymentRequired) => Decision::PaymentRequired,
+            Some(Journal::SettlementPending) => Decision::SettlementPending,
+            Some(Journal::SettlementRejected) => Decision::SettlementRejected,
+            Some(Journal::SettlementOutcomeUnknown) => Decision::SettlementOutcomeUnknown,
+            Some(Journal::AccessReplayBlocked) => Decision::ReplayBlocked,
+            _ => Decision::Unavailable,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct BazaarPaidCallAuthority {
