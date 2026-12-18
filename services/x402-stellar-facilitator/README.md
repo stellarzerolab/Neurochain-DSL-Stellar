@@ -55,6 +55,14 @@ verification or settlement semantics.
   a 75,000-stroop test ceiling. Its simulated fee including the base fee
   was 60,232 stroops. The 50,000-stroop default rejected the same payload.
   The experiment used an inert facilitator signer and submitted no payment.
+  The 18 December follow-up used the same locked packages and the
+  user-approved Testnet contract account for a single actual exact settlement.
+  The core x402 facilitator returned success for a 5 NCPT transfer to Alice,
+  recorded in ledger 6316833 with 51,396 stroops charged. The Soroban
+  operation marked the owner's approval used and replay was rejected.
+  [Public settlement transaction](https://stellar.expert/explorer/testnet/tx/b73c3f358b3627ad49939e027df0e6226ea548ca3f2b578df0da09aedcdf0f7e).
+  This is evidence from a bounded test harness. Bazaar service delivery
+  remains a separate integration milestone.
 
 ## Authority boundary
 

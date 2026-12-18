@@ -14,6 +14,28 @@ for this transfer.
 [Owner approval](https://stellar.expert/explorer/testnet/tx/307c922ae69255022d93f794bdd010b0b8c80e8eb2a1fde6b8c77a2d28afd14f)
 · [Transfer in ledger 6,285,295](https://stellar.expert/explorer/testnet/tx/fdb5cafde4515678fb4444cd9026cb6b94b3cc2e3c3422caa0269f97030026f4)
 
+## x402 exact Testnet follow-up
+
+On 18 December 2026, the x402 2.29.0 facilitator settled one direct NCPT
+token transfer using the NeuroChain contract-account authorization adapter,
+a Groth16 proof and an exact owner approval. The Testnet facilitator paid
+the network fee within the approved 75,000-stroop ceiling.
+
+| Confirmed state | Before | After |
+| --- | ---: | ---: |
+| Contract payer balance | 12 NCPT | 7 NCPT |
+| Alice balance | 5 NCPT | 10 NCPT |
+| Owner approval | Unused | Used |
+
+The transfer and approval use are recorded in the same Soroban operation
+at ledger 6316833. The actual charged fee was 51,396 stroops (0.0051396 XLM).
+The x402 facilitator rejected reuse of the settled payload.
+[Confirmed x402 settlement](https://stellar.expert/explorer/testnet/tx/b73c3f358b3627ad49939e027df0e6226ea548ca3f2b578df0da09aedcdf0f7e).
+
+The offline report below continues to reproduce the 16 December gate
+operation and local tests. The 18 December follow-up established exact
+payment settlement. A live Bazaar service delivery is still open.
+
 ## How to run
 
 From the repository root, use Rust with Cargo and Node.js (tested with
@@ -87,7 +109,7 @@ changed amount or recipient and replay were checked with RPC simulations.
 Only the successful transfer moved funds. Network-level archival and
 restoration still need a separate check. This demo makes no live RPC call.
 It covers the transfer step. Delivery of service credits, an agent with live
-wallet access and end-to-end x402 settlement are outside the evidence.
+wallet access and x402 settlement remain outside the offline report.
 
 ## What changed for Full Orbit
 
