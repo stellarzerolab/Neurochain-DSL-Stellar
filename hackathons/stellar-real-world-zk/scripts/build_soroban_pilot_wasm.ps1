@@ -69,20 +69,19 @@ foreach ($name in $contracts.Keys) {
 }
 
 if ($IncludeTtlExperiment) {
-    # Compile a separate experimental artifact from the exact attestation
-    # source. The standard library source and standard WASM stay intact.
+    # Keep the pre-change renewal behavior available as a comparison.
     $source = [IO.File]::ReadAllText($libPath)
-    $original = 'env.storage().instance().extend_ttl(max_ttl, max_ttl);'
-    if ([regex]::Matches($source, [regex]::Escape($original)).Count -ne 1) {
+    $current = 'env.storage().instance().extend_ttl(max_ttl / 2, max_ttl);'
+    if ([regex]::Matches($source, [regex]::Escape($current)).Count -ne 1) {
         throw 'Expected exactly one attestation instance TTL renewal'
     }
-    $experimentPath = (Join-Path $buildDir 'attestation_ttl_experiment.rs').Replace('\', '/')
-    $experiment = $source.Replace($original, 'env.storage().instance().extend_ttl(max_ttl / 2, max_ttl);')
-    [IO.File]::WriteAllText($experimentPath, $experiment, $utf8)
-    $experimentManifest = $manifest.Replace('[lib]', ('[lib]' + "`n" + 'name = "neurochain_zk_guardrail_soroban_ttl_experiment"' + "`n" + 'path = "' + $experimentPath + '"'))
-    [IO.File]::WriteAllText($buildManifest, $experimentManifest, $utf8)
+    $baselinePath = (Join-Path $buildDir 'attestation_ttl_baseline.rs').Replace('\', '/')
+    $baseline = $source.Replace($current, 'env.storage().instance().extend_ttl(max_ttl, max_ttl);')
+    [IO.File]::WriteAllText($baselinePath, $baseline, $utf8)
+    $baselineManifest = $manifest.Replace('[lib]', ('[lib]' + "`n" + 'name = "neurochain_zk_guardrail_soroban_ttl_baseline"' + "`n" + 'path = "' + $baselinePath + '"'))
+    [IO.File]::WriteAllText($buildManifest, $baselineManifest, $utf8)
     Invoke-LockedWasmBuild -Manifest $buildManifest
-    $files += 'neurochain_zk_guardrail_soroban_ttl_experiment.wasm'
+    $files += 'neurochain_zk_guardrail_soroban_ttl_baseline.wasm'
 }
 
 foreach ($file in $files) {

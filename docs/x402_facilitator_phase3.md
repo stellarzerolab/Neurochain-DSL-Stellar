@@ -214,8 +214,8 @@ atomic approval consumption, failure rollback and replay rejection.
 
 | Verifier state | CPU instructions | Instruction fee | Resource fee | With 100-stroop base fee |
 |---|---:|---:|---:|---:|
-| Initial | 37,654,954 | 94,138 | 16,809,021,112 | 16,809,021,212 |
-| TTL extended before the payment | 37,646,075 | 94,116 | 180,872 | 180,972 |
+| Initial | 37,654,482 | 94,137 | 16,812,676,726 | 16,812,676,826 |
+| TTL extended before the payment | 37,645,651 | 94,115 | 180,871 | 180,971 |
 
 Fees are in stroops under the historical Pubnet schedule embedded in
 Soroban SDK 25.1.0. The execution meter excludes transaction size and
@@ -234,18 +234,19 @@ its current ledger state and fee schedule.
 
 ### Attestation TTL experiment
 
-The optional offline `-IncludeTtlExperiment` build preserves the canonical
-attestation and compiles a separate WASM with the instance and code renewal
-threshold set to half the maximum TTL. The four probes use the TTL settings
+The canonical attestation now uses half the maximum TTL as the instance
+and code renewal threshold. The optional offline `-IncludeTtlExperiment`
+build generates a separate WASM with the earlier every-access renewal rule
+for comparison. The four probes use the TTL settings
 observed on Testnet on 2026-12-18 and the SDK's historical Pubnet fee model.
 Non-attestation verifier state is prepared identically for the comparison.
 
 | Case | Attestation TTL before | TTL after | CPU instructions | Estimated stroops incl. base fee |
 |---|---:|---:|---:|---:|
-| Current renewal | 3,085,074 | 3,110,400 | 37,651,885 | 67,682,511 |
-| Experimental renewal, same state | 3,085,074 | 3,085,074 | 37,646,083 | 181,113 |
-| One ledger above the threshold | 1,555,201 | 1,555,201 | 37,646,083 | 181,113 |
-| At the threshold | 1,555,200 | 3,110,400 | 37,651,893 | 4,144,928,703 |
+| Previous renewal rule | 3,085,074 | 3,110,400 | 37,651,885 | 67,682,511 |
+| Current renewal rule, same state | 3,085,074 | 3,085,074 | 37,645,651 | 181,112 |
+| One ledger above the threshold | 1,555,201 | 1,555,201 | 37,645,651 | 181,112 |
+| At the threshold | 1,555,200 | 3,110,400 | 37,651,413 | 4,144,928,702 |
 
 Both the attestation instance and code followed the measured TTL transitions.
 The reduced ordinary transfer estimate is 99.73% below the baseline at the
@@ -262,7 +263,39 @@ left the prepared attestation TTL unchanged. Applying the previously
 observed Testnet rate of 3 stroops per 10,000 instructions to the ordinary
 transfer's metered instructions gives 11,294 stroops for CPU alone.
 Current Testnet total execution costs need a separate simulation of the
-candidate.
+new WASM.
+
+### Separate TTL maintenance budget
+
+The pure `assessAttestationTtlMaintenance` helper in the facilitator
+workspace evaluates a separate per-renewal budget. Use the shorter of the
+instance and WASM code lifetimes. Plan maintenance at 60% of the maximum
+TTL and extend to 80%. This leaves a 10% lead before the payment's automatic
+renewal threshold and reduces the size of each planned extension.
+
+The operator supplies the budget and a fresh estimate for the dedicated
+maintenance operation on the attestation instance and code footprint.
+The helper checks the estimate's ledger and extension target and includes
+the 100-stroop base fee. Missing or stale estimates and expired state have
+separate decisions. An amount above the maintenance budget is over budget.
+Budget assessment is advisory and confers no signing or submission authority.
+
+The `--ttl-maintained` probe models a separate renewal with SDK test
+utilities. At the recorded Testnet TTL settings, both entries went from
+1,866,240 to 2,488,320 remaining ledgers. The historical resource estimate
+was 1,657,911,303 stroops, or 1,657,911,403 including the base fee.
+An offline planning budget of 2,100,000,000 stroops covers this estimate
+with a rounded 25% contingency. Actual Testnet maintenance budgeting
+requires simulation of the separate `ExtendFootprintTTLOp` using the
+current network prices and intended two-key footprint.
+
+The following five-token payment consumed the approval and verified the
+proof, with zero persistent rent and a fee estimate of 181,112 stroops.
+The x402 verifier's default 50,000-stroop ceiling still rejected that
+historical estimate. The maintenance budget is independent of that ceiling.
+The automatic half-TTL renewal is retained as a fallback for live state.
+The operator needs to plan maintenance before reaching it, and persistent
+nullifiers and one-time approvals retain their existing replay protection.
 
 The root `x402_bazaar_paid_call` integration test also compares two cataloged
 MCP resources with identical payment terms. A settled grant in the test

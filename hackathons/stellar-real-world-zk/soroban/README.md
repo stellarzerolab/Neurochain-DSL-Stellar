@@ -157,8 +157,12 @@ $env:NEUROCHAIN_SOROBAN_PILOT_WASM_DIR = (Resolve-Path hackathons/stellar-real-w
 cargo test --offline --locked --release --manifest-path hackathons/stellar-real-world-zk/soroban/Cargo.toml --test groth16_proof transfer_verifies_through_compiled_wasm_chain -- --ignored --show-output
 ```
 
-Persistent nullifier and instance entries are extended to the network maximum
-TTL whenever they are accessed. A deployment intended to preserve replay
-state beyond that horizon still needs a maintenance/restore policy. A cutover
+Persistent nullifier entries are extended to the network maximum TTL when
+consumed or inspected. The attestation instance and code renew to that
+maximum when their remaining TTL reaches half of it. Plan a separate
+maintenance operation at 60% remaining TTL, extending to 80%, with an
+independently reviewed fee budget. See the [offline maintenance check](../../../docs/x402_facilitator_phase3.md#separate-ttl-maintenance-budget).
+A deployment intended to preserve replay state beyond its TTL horizon
+still needs a maintenance/restore policy. A cutover
 to a rebuilt evaluator needs a replay policy across images because the image
 ID is part of the journal's nullifier derivation.

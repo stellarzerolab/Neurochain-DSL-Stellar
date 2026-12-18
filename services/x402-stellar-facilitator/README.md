@@ -135,10 +135,15 @@ node scripts/check-exact-contract-account.mjs --ttl-baseline
 node scripts/check-exact-contract-account.mjs --ttl-experiment
 node scripts/check-exact-contract-account.mjs --ttl-above-threshold
 node scripts/check-exact-contract-account.mjs --ttl-at-threshold
+node scripts/check-exact-contract-account.mjs --ttl-maintained
 ```
 
-The optional build produces a separate experimental attestation WASM.
-See [the TTL comparison](../../docs/x402_facilitator_phase3.md#attestation-ttl-experiment).
+The standard WASM now uses the half-TTL threshold. The optional build
+produces a separate pre-change baseline WASM for comparison. The maintained
+probe meters renewal before the payment and checks the independently
+configured renewal fee budget. See
+[the TTL comparison](../../docs/x402_facilitator_phase3.md#attestation-ttl-experiment)
+and [maintenance budget](../../docs/x402_facilitator_phase3.md#separate-ttl-maintenance-budget).
 See [recovery and protocol boundaries](../../docs/x402_facilitator_phase3.md#offline-recovery-of-the-submitted-transaction).
 
 The local testnet adapter writes schema-v2 records beneath the ignored

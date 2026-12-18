@@ -217,7 +217,9 @@ fn read_config(env: &Env) -> Result<Config, AttestationError> {
         .get(&DataKey::Config)
         .ok_or(AttestationError::NotInitialized)?;
     let max_ttl = env.storage().max_ttl();
-    env.storage().instance().extend_ttl(max_ttl, max_ttl);
+    // Let routine calls use already funded state. Renew only at the
+    // halfway point, leaving time for a separate maintenance operation.
+    env.storage().instance().extend_ttl(max_ttl / 2, max_ttl);
     Ok(config)
 }
 

@@ -65,6 +65,12 @@ fn direct_token_transfer_ttl_at_threshold() {
     run_wasm_transfer(WasmTtl::Experiment(TtlExperiment::HalfAt));
 }
 
+#[test]
+#[ignore = "requires locally built Soroban WASM binaries"]
+fn direct_token_transfer_after_separate_ttl_maintenance() {
+    run_wasm_transfer(WasmTtl::Experiment(TtlExperiment::HalfMaintained));
+}
+
 #[derive(Clone, Copy)]
 enum WasmTtl {
     Initial,
@@ -78,6 +84,7 @@ enum TtlExperiment {
     HalfAged,
     HalfAbove,
     HalfAt,
+    HalfMaintained,
 }
 
 impl TtlExperiment {
@@ -87,11 +94,20 @@ impl TtlExperiment {
             Self::BaselineAged | Self::HalfAged => max_ttl - 25_326,
             Self::HalfAbove => max_ttl / 2 + 1,
             Self::HalfAt => max_ttl / 2,
+            Self::HalfMaintained => max_ttl * 3 / 5,
         }
     }
 
     fn expects_renewal(self) -> bool {
         matches!(self, Self::BaselineAged | Self::HalfAt)
+    }
+
+    fn payment_start_ttl(self, max_ttl: u32) -> u32 {
+        if self == Self::HalfMaintained {
+            max_ttl * 4 / 5
+        } else {
+            self.starting_ttl(max_ttl)
+        }
     }
 }
 
@@ -142,9 +158,8 @@ fn run_wasm_transfer(ttl: WasmTtl) {
     );
     let verifier = std::fs::read(path.join("groth16_verifier.wasm")).expect("verifier WASM");
     let router = std::fs::read(path.join("risc0_router.wasm")).expect("router WASM");
-    let attestation_file = if matches!(ttl, WasmTtl::Experiment(scenario) if scenario != TtlExperiment::BaselineAged)
-    {
-        "neurochain_zk_guardrail_soroban_ttl_experiment.wasm"
+    let attestation_file = if matches!(ttl, WasmTtl::Experiment(TtlExperiment::BaselineAged)) {
+        "neurochain_zk_guardrail_soroban_ttl_baseline.wasm"
     } else {
         "neurochain_zk_guardrail_soroban.wasm"
     };
@@ -359,6 +374,38 @@ fn run_exact_transfer(
         );
         assert_eq!(state(), (funded, 0, Some(false)));
     }
+    let maintenance = if experiment == Some(TtlExperiment::HalfMaintained) {
+        let max_ttl = env.storage().max_ttl();
+        let target = max_ttl * 4 / 5;
+        let before = attestation_ttls(&env.to_ledger_snapshot(), &guardrail);
+        // Model the separate footprint renewal with SDK test utilities.
+        // This touches the attestation instance and code, before payment.
+        env.as_contract(&guardrail, || {
+            env.storage().instance().extend_ttl(target, target)
+        });
+        let meter = env.cost_estimate();
+        let resources = meter.resources();
+        let fee = meter.fee();
+        let after = attestation_ttls(&env.to_ledger_snapshot(), &guardrail);
+        assert_eq!(before, (max_ttl * 3 / 5, max_ttl * 3 / 5));
+        assert_eq!(after, (target, target));
+        assert!(fee.persistent_entry_rent > 0);
+        assert_eq!(resources.persistent_entry_rent_bumps, 2);
+        assert_eq!(state(), (funded, 0, Some(false)));
+        Some(serde_json::json!({
+            "ledger": env.ledger().sequence(),
+            "maxTtl": max_ttl,
+            "instanceBefore": before.0,
+            "codeBefore": before.1,
+            "instanceAfter": after.0,
+            "codeAfter": after.1,
+            "instructions": resources.instructions,
+            "persistentRentStroops": fee.persistent_entry_rent,
+            "resourceFeeStroops": fee.total,
+        }))
+    } else {
+        None
+    };
     let before = env.events().all().events().len();
     let ledger_before = wasm_ttl.map(|_| env.to_ledger_snapshot());
     assert_eq!(transfer(5, amount, &seal), Ok(Ok(())));
@@ -372,7 +419,7 @@ fn run_exact_transfer(
             let max_ttl = env.storage().max_ttl();
             let before = attestation_ttls(&before_snapshot, &guardrail);
             let after = attestation_ttls(&after_snapshot, &guardrail);
-            let initial = scenario.starting_ttl(max_ttl);
+            let initial = scenario.payment_start_ttl(max_ttl);
             let target = if scenario.expects_renewal() { max_ttl } else { initial };
             assert_eq!(before, (initial, initial));
             assert_eq!(after, (target, target));
@@ -457,6 +504,7 @@ fn run_exact_transfer(
         "events": diagnostic_events,
         "ledger": env.ledger().sequence(),
         "wasmCost": wasm_cost,
+        "maintenanceCost": maintenance,
     });
     println!("OFFLINE_EXACT_HOST {metadata}");
 }

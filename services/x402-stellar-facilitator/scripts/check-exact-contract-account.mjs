@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 import { OfflineStellarExactClient } from "../dist/src/offline-stellar-exact-client.js";
+import { assessAttestationTtlMaintenance } from "../dist/src/attestation-ttl-budget.js";
 
 // Use the same CommonJS SDK instance as the pinned verifier so the
 // in-process RPC responses replace its own transport methods.
@@ -24,6 +25,7 @@ const wasmTests = new Map([
   ["--ttl-experiment", ["direct_token_transfer_ttl_experiment", "same aged state, half-TTL threshold"]],
   ["--ttl-above-threshold", ["direct_token_transfer_ttl_above_threshold", "one ledger above half-TTL threshold"]],
   ["--ttl-at-threshold", ["direct_token_transfer_ttl_at_threshold", "at half-TTL threshold"]],
+  ["--ttl-maintained", ["direct_token_transfer_after_separate_ttl_maintenance", "after separate 60-to-80-percent TTL maintenance"]],
 ]);
 assert.ok(args.length === 0 || (args.length === 1 && wasmTests.has(args[0])));
 const useWasm = args.length === 1;
@@ -50,6 +52,38 @@ const wasmCost = snapshot.wasmCost;
 if (useWasm) {
   assert.ok(Number.isSafeInteger(wasmCost?.resourceFeeStroops) && wasmCost.resourceFeeStroops > 0);
   assert.ok(Number.isSafeInteger(wasmCost.instructions) && wasmCost.instructions > 0);
+}
+if (args[0] === "--ttl-maintained") {
+  // Historical SDK estimate plus approximately 25% contingency, rounded
+  // up for this offline maintenance example. Live budgeting is explicit.
+  const budgetStroops = 2_100_000_000n;
+  const maintenance = snapshot.maintenanceCost;
+  const state = {
+    ledger: maintenance.ledger,
+    maxTtl: maintenance.maxTtl,
+    instanceLiveUntil: maintenance.ledger + maintenance.instanceBefore,
+    codeLiveUntil: maintenance.ledger + maintenance.codeBefore,
+  };
+  const decision = assessAttestationTtlMaintenance(state, budgetStroops, {
+    ledger: state.ledger,
+    extendTo: maintenance.instanceAfter,
+    resourceFeeStroops: BigInt(maintenance.resourceFeeStroops),
+  });
+  assert.equal(decision.status, "within_budget");
+  assert.equal(decision.extendTo, maintenance.instanceAfter);
+  assert.equal(decision.extendTo, maintenance.codeAfter);
+  assert.equal(decision.maintenanceThreshold, maintenance.instanceBefore);
+  assert.equal(assessAttestationTtlMaintenance({
+    ...state,
+    instanceLiveUntil: state.ledger + maintenance.instanceAfter,
+    codeLiveUntil: state.ledger + maintenance.codeAfter,
+  }, budgetStroops).status, "not_due");
+  console.log("Separate maintenance budget", JSON.stringify({
+    ...maintenance,
+    estimatedTotalStroops: decision.estimatedFeeStroops.toString(),
+    budgetStroops: budgetStroops.toString(),
+    budgetDecision: decision.status,
+  }, null, 2));
 }
 
 const authorization = xdr.SorobanAuthorizationEntry.fromXDR(snapshot.auth, "base64");

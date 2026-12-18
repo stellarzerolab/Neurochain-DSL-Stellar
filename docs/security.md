@@ -180,6 +180,18 @@ transaction submission, service dispatch, underlying execution or ActionPlan
 submit. Live testnet evidence is recorded only after a separately gated run
 has produced the corresponding public ledger result.
 
+### Soroban attestation TTL maintenance
+
+The attestation instance and code automatically renew at half the maximum
+TTL. Plan maintenance separately at 60% remaining TTL and extend to 80%.
+The offline maintenance budget assesses a trusted estimate for this
+dedicated operation on the matching instance and code footprint. It
+includes the base fee and distinguishes over-budget, stale-estimate
+and expired-state cases. The payment fee ceiling and replay controls
+retain their separate roles. The budget result provides no transaction
+authority. Any network maintenance operation requires its own simulation,
+fee approval and authorized submission.
+
 ### Local x402 non-bypass reference path
 
 The offline reference coordinator binds local Bazaar discovery, trusted x402
