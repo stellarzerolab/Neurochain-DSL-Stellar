@@ -35,7 +35,7 @@ The x402 facilitator rejected reuse of the settled payload.
 The offline report below reproduces the 16 December gate operation and
 the local SDK tests. It also walks one Bazaar service request through
 the NeuroChain ActionPlan, deterministic policy, Groth16 proof, x402
-exact verification and single-use settled access. The 18 December
+exact verification and delivery of a local service credit. The 18 December
 Testnet receipt is separate evidence of actual payment settlement.
 
 ## How to run
@@ -73,7 +73,8 @@ node hackathons/stellar-full-orbit/demo.mjs
 ```
 
 Allow several minutes for the first release build. Expect **2 passed**
-from the transfer checks and one `FULL_ORBIT_CHAIN` result with `grants: 1`.
+from the transfer checks and one `FULL_ORBIT_CHAIN` result with `grants: 1`
+and `deliveries: 1`. Its `localCredit` identifies the order that received the credit.
 Open the file URL printed at the end for an interactive report, or read the
 same checks in the terminal. The report is self-contained. Only the optional
 explorer links need internet access. A failed or incomplete run exits with an
@@ -111,14 +112,15 @@ access attempt opens a new process and SQLite connection.
 | Substitute a different recipient | Deterministic policy blocked |
 | Payment pending | `settlement_pending` |
 | Other resource, same price and recipient | `payment_required` |
-| Exact original request with successful receipt | `service_call_authorized` |
+| Two concurrent original requests with a successful receipt | One service credit delivered to the original order, one replay blocked |
 | Replay from a new process | `access_replay_blocked` |
 
-The only granted capability is one named service call. The SDK run uses
-local `aaa` tokens and simulated owner authorization. Settlement evidence is
-synthetic and the service is not dispatched. The actual Testnet receipts
-above remain independent historical evidence. Network requests, transaction
-signing and submission are absent from this demo.
+The local `deliver_credits` service sells one service credit for five SDK
+test tokens. Before settlement, the demo records the order with its exact
+resource, request ID and argument digest. After the simulated receipt, one
+SQLite transaction consumes access and credits the order. The demo reopens
+the database after the replay and checks the delivered order and credit count.
+The SDK uses local `aaa` tokens and simulated owner authorization.
 
 ### 1. Inspect the recorded Testnet operation
 

@@ -5,7 +5,9 @@ import { mkdtempSync, rmSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import { Worker } from "node:worker_threads";
 import { OfflineSettlementJournal } from "../dist/src/offline-settlement-journal.js";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -52,8 +54,20 @@ export function prepareFullOrbitBazaar(terms, snapshot) {
   return { input, original, otherInput, other };
 }
 
-// Real Rust reference coordinator -> trusted callback -> actual SQLite journal
-// -> Rust capability result. The private pipes exist only for this offline demo.
+// Each request gets an independent SQLite connection and execution thread.
+function deliverCredit(order) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("./full-orbit-deliver-credit.mjs", import.meta.url), { workerData: order });
+    let delivery;
+    worker.once("error", reject);
+    worker.once("message", (result) => { delivery = result; });
+    worker.once("exit", (code) => {
+      if (code === 0 && delivery) resolve(delivery);
+      else reject(new Error("Local credit worker exited without a result"));
+    });
+  });
+}
+
 async function consume(path, input, prepared, reservation, observation) {
   const child = spawn("cargo", cargo("consume"), {
     cwd: root, stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
@@ -68,6 +82,7 @@ async function consume(path, input, prepared, reservation, observation) {
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
   let calls = 0;
   let result;
+  let credit;
   let streamError;
   child.stdin.on("error", (error) => { streamError = error; });
   try {
@@ -78,17 +93,9 @@ async function consume(path, input, prepared, reservation, observation) {
         assert.equal(++calls, 1);
         assert.equal(result, undefined);
         assert.deepEqual(message.binding, prepared.binding);
-        const journal = OfflineSettlementJournal.open(path);
-        try {
-          const decision = journal.consumeBazaarAccess({
-            ...reservation,
-            callDigest: message.binding.callDigest,
-            network: message.binding.network,
-          }, observation);
-          child.stdin.write(JSON.stringify(decision) + "\n");
-        } finally {
-          journal.close();
-        }
+        const delivery = await deliverCredit({ path, reservation, binding: message.binding, observation });
+        credit = delivery.credit;
+        child.stdin.write(JSON.stringify(delivery.access) + "\n");
       } else {
         assert.equal(message.kind, "result");
         assert.equal(result, undefined);
@@ -114,7 +121,8 @@ async function consume(path, input, prepared, reservation, observation) {
   assert.equal(gate.serviceDispatchAllowed, false);
   assert.ok(Object.entries(gate.paidCallResult.authority).every(([key, value]) =>
     key === "serviceCallAllowed" ? value === gate.serviceCallAllowed : value === false));
-  return gate;
+  assert.equal(credit !== undefined, gate.serviceCallAllowed);
+  return { ...gate, credit };
 }
 
 export async function finishFullOrbitBazaar(context, payload, requirements, snapshot) {
@@ -136,7 +144,7 @@ export async function finishFullOrbitBazaar(context, payload, requirements, snap
   try {
     const journal = OfflineSettlementJournal.create(path);
     try {
-      const reserved = journal.reserveBazaar(reservation);
+      const reserved = journal.reserveBazaarCredit(reservation, original.binding);
       assert.ok(reserved);
       assert.equal(reserved.recordSubmission({ ...reserved.attempt, transactionHash }), true);
     } finally {
@@ -144,7 +152,16 @@ export async function finishFullOrbitBazaar(context, payload, requirements, snap
     }
     const pending = await consume(path, input, original, reservation, { ...observation, status: "PENDING" });
     const wrong = await consume(path, otherInput, other, reservation, observation);
-    const correct = await consume(path, input, original, reservation, observation);
+    const attempts = await Promise.allSettled([
+      consume(path, input, original, reservation, observation),
+      consume(path, input, original, reservation, observation),
+    ]);
+    const contenders = attempts.map(attempt => {
+      if (attempt.status === "rejected") throw attempt.reason;
+      return attempt.value;
+    });
+    assert.deepEqual(contenders.map((gate) => gate.code).sort(), ["access_replay_blocked", "service_call_authorized"]);
+    const correct = contenders.find((gate) => gate.serviceCallAllowed);
     const replay = await consume(path, input, original, reservation, observation);
     const wrongAfter = await consume(path, otherInput, other, reservation, observation);
     const cases = [pending, wrong, correct, replay, wrongAfter];
@@ -153,6 +170,21 @@ export async function finishFullOrbitBazaar(context, payload, requirements, snap
     ]);
     assert.deepEqual(cases.map((gate) => gate.accessConsumed), [false, false, true, false, false]);
     assert.equal(correct.paidCallResult.data.callDigest, original.binding.callDigest);
+    const db = new DatabaseSync(path, { readOnly: true });
+    let deliveries;
+    try {
+      deliveries = db.prepare(`
+        SELECT request_id AS requestId, resource_key AS resourceKey, call_digest AS callDigest, credits
+        FROM service_credits WHERE credits > 0
+      `).all().map(row => ({ ...row }));
+    } finally {
+      db.close();
+    }
+    assert.deepEqual(deliveries, [correct.credit]);
+    assert.deepEqual(correct.credit, {
+      requestId: original.binding.requestId, resourceKey: original.binding.resourceKey,
+      callDigest: original.binding.callDigest, credits: 1,
+    });
     return {
       resource: original.binding.resourceUrl, callDigest: original.binding.callDigest,
       otherCallDigest: other.binding.callDigest, actionPlanHash: original.actionPlanHash,
@@ -166,7 +198,7 @@ export async function finishFullOrbitBazaar(context, payload, requirements, snap
       changedPrice: "proof_binding_rejected", changedRecipient: "policy_blocked",
       pending: pending.code, wrongResource: wrong.code, correct: correct.code, replay: replay.code,
       wrongResourceAfter: wrongAfter.code, grants: cases.filter((gate) => gate.serviceCallAllowed).length,
-      serviceDispatch: false, networkCalls: 0,
+      localCredit: correct.credit, deliveries: deliveries.length, networkCalls: 0,
     };
   } finally {
     // Both paths were created for this invocation and all journal handles are closed.

@@ -142,7 +142,7 @@ interface ParsedToolCall {
   readonly argumentsValue: Readonly<Record<string, unknown>>;
 }
 
-interface PaidCallBinding {
+export interface PaidCallBinding {
   readonly schemaVersion: 1;
   readonly requestId: string;
   readonly resourceKey: string;

@@ -102,9 +102,13 @@ export function readChain(stdout) {
     recipientBalanceAfter: '50000000', approvalUsed: true,
     changedPrice: 'proof_binding_rejected', changedRecipient: 'policy_blocked', pending: 'settlement_pending',
     wrongResource: 'payment_required', correct: 'service_call_authorized', replay: 'access_replay_blocked',
-    wrongResourceAfter: 'payment_required', grants: 1, serviceDispatch: false, networkCalls: 0,
+    wrongResourceAfter: 'payment_required', grants: 1, deliveries: 1, networkCalls: 0,
   };
   for (const [key, value] of Object.entries(expected)) need(chain[key] === value, 'Invalid chain evidence: ' + key);
+  const credit = chain.localCredit;
+  need(credit?.credits === 1 && credit.callDigest === chain.callDigest &&
+    credit.requestId === 'full-orbit-credits-1' && credit.resourceKey === 'mcp:' + chain.resource + '#deliver_credits',
+    'Missing service credit for the original Bazaar order');
   need(typeof chain.asset === 'string' && /^C[A-Z2-7]{55}$/.test(chain.asset), 'Invalid SDK asset address');
   need(typeof chain.payTo === 'string' && /^G[A-Z2-7]{55}$/.test(chain.payTo), 'Invalid SDK recipient address');
   return chain;
@@ -122,14 +126,14 @@ function renderChain(stdout) {
       <li><b>Deterministic policy</b><span>Approved · matching proof commitment, version ${chain.policyVersion}</span></li>
       <li><b>Groth16 + owner approval</b><span>SDK verifier accepted the proof; transfer and approval use are atomic</span></li>
       <li><b>x402 exact</b><span>Locked verifier accepted the direct transfer payload using local host evidence</span></li>
-      <li><b>Settlement and access</b><span>Simulated successful receipt · exact call bound before recording · one authorized service call</span></li>
+      <li><b>Local service delivery</b><span>After simulated settlement, deliver_credits added one credit to order ${chain.localCredit.requestId}.</span></li>
     </ol>
     <div class="chain-results">
       <div><b>Changed price</b><span>Proof binding rejected</span></div>
       <div><b>Changed recipient</b><span>Policy blocked</span></div>
       <div><b>Pending settlement</b><span>Access blocked</span></div>
       <div><b>Different resource</b><span>Payment required</span></div>
-      <div><b>Correct paid call</b><span class="chain-ok">Authorized once</span></div>
+      <div><b>Correct paid call</b><span class="chain-ok">Delivered once</span></div>
       <div><b>Replay</b><span>Access blocked</span></div>
     </div>
     <details><summary>Inspect the exact binding</summary>
@@ -143,7 +147,7 @@ function renderChain(stdout) {
       <dt>Other resource digest</dt><dd><code>${chain.otherCallDigest}</code></dd>
       <dt>Verified x402 request digest</dt><dd><code>${chain.paymentRequestDigest}</code></dd></dl>
     </details>
-    <p class="chain-note">The local Soroban SDK run supplies proof and transfer events for the offline x402 verification. Owner authorization and the ledger receipt use test fixtures. The SQLite journal consumes service access once; actual service delivery and network submission require separate authorization.</p>
+    <p class="chain-note">The local Soroban SDK supplies proof and transfer events. Owner authorization and settlement use test fixtures. A fresh SQLite connection confirmed one local service credit after concurrent requests and replay.</p>
   </section>`;
 }
 
@@ -183,7 +187,7 @@ function main() {
   const file = resolve(directory, 'report-' + now.replaceAll(':', '-') + '.html');
   writeFileSync(file, report, { flag: 'wx' });
   console.log('Verified the recorded Testnet proof and effects. The separate SDK run paid Alice once.');
-  if (chainStdout !== null) console.log('The offline x402 payment evidence authorized exactly one matching Bazaar service call.');
+  if (chainStdout !== null) console.log('The local Bazaar service delivered one credit to the paid order.');
   console.log('Open the offline report: ' + pathToFileURL(file).href);
 }
 

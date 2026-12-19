@@ -40,10 +40,12 @@ test('one report includes the actual bound offline Bazaar and x402 chain', () =>
   assert.equal(chain.proofPlanHash, 'e6cf4033bdaa406df5a74ba0d8c12824b610f5af3a6e24e7d7a72d940108416f');
   assert.equal(chain.policyCommitment, 'af95bec2960530e649456bec8150372f07225ff8a46a0db19464a33fb70a27d6');
   assert.equal(chain.grants, 1);
+  assert.equal(chain.deliveries, 1);
+  assert.equal(chain.localCredit.callDigest, chain.callDigest);
   assert.equal(chain.correct, 'service_call_authorized');
   assert.equal(chain.replay, 'access_replay_blocked');
   const html = renderReport(stdout, new Date().toISOString(), chainStdout);
-  for (const fragment of ['One paid Bazaar request', 'Deterministic policy', 'Groth16 + owner approval', 'x402 exact', 'Authorized once', chain.callDigest, chain.paymentRequestDigest, chain.proofPlanHash]) {
+  for (const fragment of ['One paid Bazaar request', 'Deterministic policy', 'Groth16 + owner approval', 'x402 exact', 'Delivered once', chain.callDigest, chain.paymentRequestDigest, chain.proofPlanHash]) {
     assert.ok(html.includes(fragment), fragment);
   }
   assert.doesNotMatch(html, /\{\{|<script|<iframe|<link /i);
@@ -54,7 +56,9 @@ test('chain report rejects missing, duplicate or unsafe evidence', () => {
   assert.throws(() => readChain(''), /exactly one/);
   assert.throws(() => readChain(chainStdout + '\n' + chainStdout), /exactly one/);
   for (const change of [
-    { grants: 2 }, { networkCalls: 1 }, { serviceDispatch: true }, { exactVerify: 'rejected' },
+    { grants: 2 }, { deliveries: 0 }, { deliveries: 2 }, { localCredit: null },
+    { localCredit: { ...chain.localCredit, callDigest: chain.otherCallDigest } },
+    { networkCalls: 1 }, { exactVerify: 'rejected' },
     { wrongResource: 'service_call_authorized' }, { replay: 'service_call_authorized' },
     { otherCallDigest: chain.callDigest }, { policyCommitment: '<script>' }, { approvalUsed: false },
   ]) {

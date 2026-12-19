@@ -61,14 +61,14 @@ verification or settlement semantics.
   recorded in ledger 6316833 with 51,396 stroops charged. The Soroban
   operation marked the owner's approval used and replay was rejected.
   [Public settlement transaction](https://stellar.expert/explorer/testnet/tx/b73c3f358b3627ad49939e027df0e6226ea548ca3f2b578df0da09aedcdf0f7e).
-  This is evidence from a bounded test harness. Bazaar service delivery
-  remains a separate integration milestone.
+  The Full Orbit demo exercises local Bazaar service delivery with a
+  simulated settlement. Delivery against a live payment remains open.
 
 ## Authority boundary
 
 This workspace currently has no HTTP or MCP listener, network adapter,
 credential, keypair, credential-backed signer, wallet, settlement runtime,
-service dispatch, RPC submit, transaction submit, or ActionPlan submit.
+external service dispatch, RPC submit, transaction submit, or ActionPlan submit.
 Importing an upstream API is not permission to invoke a live payment path.
 
 The `/supported` fixture uses the canonical all-zero public Ed25519 address and
@@ -117,12 +117,18 @@ After the TypeScript build, run
 submission recovery. The tests use temporary SQLite files and unsigned
 Stellar fixtures.
 
-The version-2 offline settlement journal also binds the canonical Rust Bazaar
+The offline settlement journal, starting with version 2, binds the canonical Rust Bazaar
 call digest and the x402 payment request digest before reserving settlement.
 Its access check requires an independently confirmed successful receipt and
 atomically marks that exact grant used. The tests block resource, payment
 and network mismatches, replay and attempts to turn an earlier payment-only
 reservation into a Bazaar grant. Existing version-1 receipts remain readable.
+
+Version 3 adds local service credits. The Full Orbit facilitator registers
+the order before recording submission, then checks the exact Rust binding
+and settlement evidence at delivery. The local handler credits the order and
+consumes access in one SQLite transaction. A failed write rolls back both.
+Opening a version-2 journal preserves its original access-only behavior.
 
 The Rust `BazaarSettlementAccessGate` passes the canonical call binding to a
 trusted journal consumer and maps its receipt to the existing paid-call

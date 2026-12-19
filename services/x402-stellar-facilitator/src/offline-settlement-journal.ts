@@ -1,6 +1,7 @@
 import { closeSync, lstatSync, openSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { PaidCallBinding } from "./bazaar-mcp-paid-call.js";
 
 import {
   bindBazaarSettlementRequest,
@@ -17,6 +18,24 @@ import {
 
 type RecordSubmission = (submission: SettlementSubmission) => boolean;
 
+export interface LocalServiceCredit {
+  readonly requestId: string;
+  readonly resourceKey: string;
+  readonly callDigest: string;
+  readonly credits: 1;
+}
+
+const creditsTool = "deliver_credits";
+const localCreditServices = new Set(["https://offline.invalid/credits", "https://offline.invalid/other-credits"]);
+
+function isCreditOrder(request: BazaarSettlementRequest, binding: PaidCallBinding): boolean {
+  return binding.schemaVersion === 1 && binding.network === "stellar:testnet" &&
+    binding.network === request.network && binding.requestId === request.reservationId &&
+    binding.callDigest === request.callDigest && /^[0-9a-f]{64}$/.test(binding.argumentsDigest) &&
+    binding.toolName === creditsTool && localCreditServices.has(binding.resourceUrl) &&
+    binding.resourceKey === `mcp:${binding.resourceUrl}#${creditsTool}`;
+}
+
 function validReservation(attempt: SettlementAttempt): boolean {
   return isSettlementAttempt(attempt) && /^[A-Za-z0-9._:-]{1,128}$/.test(attempt.reservationId);
 }
@@ -26,9 +45,9 @@ function validReservation(attempt: SettlementAttempt): boolean {
 export class OfflineSettlementJournal {
   readonly #db: DatabaseSync;
 
-  readonly #version: 1 | 2;
+  readonly #version: 1 | 2 | 3;
 
-  private constructor(db: DatabaseSync, version: 1 | 2) {
+  private constructor(db: DatabaseSync, version: 1 | 2 | 3) {
     this.#db = db;
     this.#version = version;
   }
@@ -70,11 +89,18 @@ export class OfflineSettlementJournal {
               OR (bazaar_call_digest IS NOT NULL AND payment_request_digest IS NOT NULL)
             )
           ) STRICT;
-          PRAGMA user_version = 2;
+          CREATE TABLE service_credits (
+            call_digest TEXT PRIMARY KEY,
+            request_id TEXT NOT NULL,
+            resource_key TEXT NOT NULL,
+            arguments_digest TEXT NOT NULL,
+            credits INTEGER NOT NULL DEFAULT 0 CHECK (credits IN (0, 1))
+          ) STRICT;
+          PRAGMA user_version = 3;
         `);
       }
       const version = db.prepare("PRAGMA user_version").get()?.user_version;
-      if (version !== 1 && version !== 2) {
+      if (version !== 1 && version !== 2 && version !== 3) {
         throw new Error("unsupported offline settlement journal");
       }
       return new OfflineSettlementJournal(db, version);
@@ -93,7 +119,7 @@ export class OfflineSettlementJournal {
   reserveBazaar(
     request: BazaarSettlementRequest,
   ): Readonly<{ attempt: SettlementAttempt; recordSubmission: RecordSubmission }> | undefined {
-    if (this.#version !== 2) return undefined;
+    if (this.#version === 1) return undefined;
     const attempt = bindBazaarSettlementRequest(request);
     const recordSubmission = this.#reserve(attempt, request);
     return recordSubmission === undefined ? undefined : { attempt, recordSubmission };
@@ -145,6 +171,33 @@ export class OfflineSettlementJournal {
     };
   }
 
+  // Register the exact local order before the facilitator records submission.
+  reserveBazaarCredit(request: BazaarSettlementRequest, binding: PaidCallBinding) {
+    if (this.#version !== 3 || !isCreditOrder(request, binding)) return undefined;
+    return this.#transaction(() => {
+      const reserved = this.reserveBazaar(request);
+      if (reserved) {
+        this.#db.prepare(`
+          INSERT INTO service_credits (call_digest, request_id, resource_key, arguments_digest)
+          VALUES (?, ?, ?, ?)
+        `).run(binding.callDigest, binding.requestId, binding.resourceKey, binding.argumentsDigest);
+      }
+      return reserved;
+    });
+  }
+
+  #transaction<T>(operation: () => T): T {
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = operation();
+      this.#db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      if (this.#db.isTransaction) this.#db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   inspect(
     input: SettlementAttempt,
     observation?: SettlementLedgerObservation,
@@ -178,7 +231,20 @@ export class OfflineSettlementJournal {
     request: BazaarSettlementRequest,
     observation?: SettlementLedgerObservation,
   ): BazaarSettledAccessResult {
-    if (this.#version !== 2) return { status: "access_gate_unavailable" };
+    if (this.#version !== 3) return this.#consume(request, observation, false);
+    try {
+      return this.#transaction(() => this.#consume(request, observation, false));
+    } catch {
+      return { status: "access_gate_unavailable" };
+    }
+  }
+
+  #consume(
+    request: BazaarSettlementRequest,
+    observation: SettlementLedgerObservation | undefined,
+    deliveringCredit: boolean,
+  ): BazaarSettledAccessResult {
+    if (this.#version === 1) return { status: "access_gate_unavailable" };
     let attempt: SettlementAttempt;
     try {
       attempt = bindBazaarSettlementRequest(request);
@@ -188,6 +254,10 @@ export class OfflineSettlementJournal {
     if (!validReservation(attempt)) return { status: "payment_required" };
     try {
       const { reservationId, requestDigest, network } = attempt;
+      // Only the transactional handler can consume an order for service credits.
+      if (!deliveringCredit && this.#version === 3 && this.#db.prepare(
+        "SELECT 1 FROM service_credits WHERE call_digest = ?",
+      ).get(request.callDigest)) return { status: "access_gate_unavailable" };
       const row = this.#db.prepare(`
         SELECT access_consumed FROM attempts
         WHERE reservation_id = ? AND request_digest = ? AND network = ?
@@ -218,6 +288,40 @@ export class OfflineSettlementJournal {
         : { status: "access_replay_blocked" };
     } catch {
       return { status: "access_gate_unavailable" };
+    }
+  }
+
+  // Only the trusted coordinator supplies the binding, after discovery, policy
+  // and proof checks. The fixed local handler credits the order in SQLite.
+  deliverBazaarCredit(
+    request: BazaarSettlementRequest,
+    binding: PaidCallBinding,
+    observation?: SettlementLedgerObservation,
+  ): { access: BazaarSettledAccessResult; credit?: LocalServiceCredit } {
+    if (this.#version !== 3) return { access: { status: "access_gate_unavailable" } };
+    if (!isCreditOrder(request, binding)) {
+      return { access: { status: "payment_required" } };
+    }
+    try {
+      return this.#transaction(() => {
+        const orderKey = [binding.callDigest, binding.requestId, binding.resourceKey, binding.argumentsDigest];
+        const order = this.#db.prepare(`
+          SELECT credits FROM service_credits WHERE call_digest = ? AND request_id = ?
+            AND resource_key = ? AND arguments_digest = ?
+        `).get(...orderKey);
+        if (!order) return { access: { status: "payment_required" } };
+        const access = this.#consume(request, observation, true);
+        if (access.status !== "authorized") return { access };
+        const updated = this.#db.prepare(`
+          UPDATE service_credits SET credits = 1 WHERE call_digest = ? AND credits = 0
+        `).run(binding.callDigest);
+        if (updated.changes !== 1) throw new Error("local service credit was not issued");
+        return { access, credit: {
+          requestId: binding.requestId, resourceKey: binding.resourceKey, callDigest: binding.callDigest, credits: 1,
+        } };
+      });
+    } catch {
+      return { access: { status: "access_gate_unavailable" } };
     }
   }
 

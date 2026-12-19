@@ -25,6 +25,7 @@ import {
   type SettlementSubmission,
 } from "../src/settlement-evidence.js";
 import { OfflineSettlementJournal } from "../src/offline-settlement-journal.js";
+import type { PaidCallBinding } from "../src/bazaar-mcp-paid-call.js";
 
 const source = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 1));
 const feeSource = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 2));
@@ -353,6 +354,64 @@ test("a failed Bazaar settlement cannot grant access", (t) => {
   }), { status: "settlement_rejected" });
 });
 
+test("local credit delivery requires the registered order and rolls back a failed write", (t) => {
+  const path = temporaryPath(t);
+  using journal = OfflineSettlementJournal.create(path);
+  const binding: PaidCallBinding = {
+    schemaVersion: 1, requestId: "order-1", resourceUrl: "https://offline.invalid/credits",
+    resourceKey: "mcp:https://offline.invalid/credits#deliver_credits", toolName: "deliver_credits",
+    network: "stellar:testnet", argumentsDigest: "b".repeat(64), callDigest: "c".repeat(64),
+  };
+  const request = {
+    reservationId: binding.requestId, network: binding.network, callDigest: binding.callDigest,
+    paymentRequestDigest: attempt.requestDigest,
+  };
+  const reserved = journal.reserveBazaarCredit(request, binding);
+  assert.ok(reserved?.recordSubmission({ ...reserved.attempt, transactionHash: innerHash }));
+  using inspector = new DatabaseSync(path);
+  const state = () => inspector.prepare(`
+    SELECT access_consumed, credits FROM attempts
+    JOIN service_credits ON call_digest = bazaar_call_digest
+  `).all().map(row => [row.access_consumed, row.credits]);
+  // Even a caller reusing the original digest cannot change the stored service or arguments.
+  const otherUrl = "https://offline.invalid/other-credits";
+  for (const changed of [
+    { ...binding, resourceUrl: otherUrl, resourceKey: `mcp:${otherUrl}#deliver_credits` },
+    { ...binding, argumentsDigest: "d".repeat(64) },
+    { ...binding, requestId: "order-2" },
+  ]) {
+    assert.deepEqual(journal.deliverBazaarCredit(request, changed, confirmation), {
+      access: { status: "payment_required" },
+    });
+  }
+  for (const [status, expected] of [
+    ["PENDING", "settlement_pending"], ["FAILED", "settlement_rejected"], ["NOT_FOUND", "settlement_outcome_unknown"],
+  ] as const) {
+    assert.deepEqual(journal.deliverBazaarCredit(request, binding, { ...confirmation, status }), {
+      access: { status: expected },
+    });
+  }
+  assert.equal(journal.consumeBazaarAccess(request, confirmation).status, "access_gate_unavailable");
+  assert.deepEqual(state(), [[0, 0]]);
+  inspector.exec(`CREATE TRIGGER fail_credit BEFORE UPDATE OF credits ON service_credits
+    BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END`);
+  assert.deepEqual(journal.deliverBazaarCredit(request, binding, confirmation), {
+    access: { status: "access_gate_unavailable" },
+  });
+  assert.deepEqual(state(), [[0, 0]]);
+  inspector.exec("DROP TRIGGER fail_credit");
+  using restarted = OfflineSettlementJournal.open(path);
+  const delivered = restarted.deliverBazaarCredit(request, binding, confirmation);
+  assert.equal(delivered.access.status, "authorized");
+  assert.deepEqual(delivered.credit, {
+    requestId: binding.requestId, resourceKey: binding.resourceKey, callDigest: binding.callDigest, credits: 1,
+  });
+  assert.deepEqual(journal.deliverBazaarCredit(request, binding, confirmation), {
+    access: { status: "access_replay_blocked" },
+  });
+  assert.deepEqual(state(), [[1, 1]]);
+});
+
 test("a payment-only reservation cannot be retroactively converted to Bazaar access", (t) => {
   const path = temporaryPath(t);
   const request: BazaarSettlementRequest = {
@@ -403,4 +462,29 @@ test("legacy journal receipts remain readable and grant no retroactive Bazaar ac
     status: "access_gate_unavailable",
   });
   assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 1);
+});
+
+test("v2 access reservations remain usable without creating retroactive credit orders", (t) => {
+  const path = temporaryPath(t);
+  OfflineSettlementJournal.create(path).close();
+  using db = new DatabaseSync(path);
+  db.exec("DROP TABLE service_credits; PRAGMA user_version = 2");
+  using journal = OfflineSettlementJournal.open(path);
+  const binding: PaidCallBinding = {
+    schemaVersion: 1, requestId: "v2-order", resourceUrl: "https://offline.invalid/credits",
+    resourceKey: "mcp:https://offline.invalid/credits#deliver_credits", toolName: "deliver_credits",
+    network: "stellar:testnet", argumentsDigest: "b".repeat(64), callDigest: "c".repeat(64),
+  };
+  const request = {
+    reservationId: binding.requestId, network: binding.network, callDigest: binding.callDigest,
+    paymentRequestDigest: attempt.requestDigest,
+  };
+  assert.equal(journal.reserveBazaarCredit(request, binding), undefined);
+  const reserved = journal.reserveBazaar(request);
+  assert.ok(reserved?.recordSubmission({ ...reserved.attempt, transactionHash: innerHash }));
+  assert.deepEqual(journal.deliverBazaarCredit(request, binding, confirmation), {
+    access: { status: "access_gate_unavailable" },
+  });
+  assert.equal(journal.consumeBazaarAccess(request, confirmation).status, "authorized");
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 2);
 });
