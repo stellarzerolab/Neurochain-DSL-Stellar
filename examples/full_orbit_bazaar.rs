@@ -10,8 +10,8 @@ use neurochain::{
     x402_bazaar::{BazaarCatalog, BazaarCatalogCandidate, BazaarCatalogKey, BazaarResourceInput},
     x402_bazaar_mcp::execute_bazaar_mcp_search,
     x402_bazaar_paid_call::{
-        execute_bazaar_mcp_paid_call, BazaarPaidCallAccessDecision, BazaarPaidCallAccessGate,
-        BazaarPaidCallBinding, BazaarSettlementAccessGate,
+        execute_bazaar_mcp_paid_call, BazaarMcpPaidCallArguments, BazaarPaidCallAccessDecision,
+        BazaarPaidCallAccessGate, BazaarPaidCallBinding, BazaarSettlementAccessGate,
     },
     x402_local_reference_path::{
         X402LocalAccessState, X402LocalAccessStatePort, X402LocalEvaluationPort,
@@ -44,7 +44,21 @@ struct DemoInput {
     amount: String,
     pay_to: String,
     network: String,
-    other_resource: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SearchInput {
+    terms: DemoInput,
+    arguments: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AgentRequest {
+    terms: DemoInput,
+    discovery_arguments: Value,
+    call: BazaarMcpPaidCallArguments,
 }
 
 struct Prepared {
@@ -95,7 +109,7 @@ impl X402LocalEvaluationPort for CheckedEvaluation {
     }
 }
 
-fn prepare(input: DemoInput) -> anyhow::Result<Prepared> {
+fn demo_catalog(input: &DemoInput) -> anyhow::Result<BazaarCatalog> {
     use anyhow::ensure;
 
     ensure!(
@@ -109,30 +123,34 @@ fn prepare(input: DemoInput) -> anyhow::Result<Prepared> {
     candidate.input = BazaarResourceInput::Mcp {
         tool_name: "deliver_credits".into(),
     };
-    candidate.payment.asset = input.asset;
-    candidate.payment.amount = input.amount;
-    candidate.payment.pay_to = input.pay_to;
-    candidate.payment.network = input.network;
+    candidate.payment.asset = input.asset.clone();
+    candidate.payment.amount = input.amount.clone();
+    candidate.payment.pay_to = input.pay_to.clone();
+    candidate.payment.network = input.network.clone();
     let mut catalog = BazaarCatalog::default();
-    let original = catalog
+    catalog
         .insert(candidate.clone(), 1_723_000_001)
-        .map_err(|error| anyhow::anyhow!("catalog: {error:?}"))?
-        .clone();
+        .map_err(|error| anyhow::anyhow!("catalog: {error:?}"))?;
     candidate.resource.url = OTHER_RESOURCE.into();
-    let other = catalog
+    catalog
         .insert(candidate, 1_723_000_001)
-        .map_err(|error| anyhow::anyhow!("catalog: {error:?}"))?
-        .clone();
-    let resource = if input.other_resource {
-        other
-    } else {
-        original
-    };
+        .map_err(|error| anyhow::anyhow!("catalog: {error:?}"))?;
+    Ok(catalog)
+}
 
-    let discovery_arguments = json!({
-        "schemaVersion": 1, "query": "credits", "type": "mcp",
-        "network": "stellar:testnet", "extensions": "bazaar", "limit": 10
-    });
+fn prepare(request: AgentRequest) -> anyhow::Result<Prepared> {
+    use anyhow::ensure;
+
+    let AgentRequest {
+        terms: input,
+        discovery_arguments,
+        call,
+    } = request;
+    let catalog = demo_catalog(&input)?;
+    let key = BazaarCatalogKey(call.resource_key.clone());
+    let resource = catalog
+        .get(&key)
+        .ok_or_else(|| anyhow::anyhow!("requested resource is absent from the demo catalog"))?;
     let discovery = execute_bazaar_mcp_search(Some(&catalog), discovery_arguments.clone());
     let found = discovery
         .data
@@ -154,12 +172,17 @@ fn prepare(input: DemoInput) -> anyhow::Result<Prepared> {
     // canonical ActionPlan expected by the local reference coordinator.
     let args =
         json!({"amount": payment.amount, "asset": input.asset_symbol, "recipient": payment.pay_to});
-    let intent = format!(
-        "Invoke contract {} function purchase_credits args={args}",
-        input.payer
+    let intent = call
+        .arguments
+        .get("intent_text")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow::anyhow!("agent intent_text missing"))?;
+    ensure!(
+        call.arguments == json!({"intent_text": intent, "network": payment.network}),
+        "agent call arguments differ from discovery"
     );
     let parsed = build_action_plan(
-        &intent,
+        intent,
         &IntentDecision {
             label: IntentStellarLabel::ContractInvoke,
             score: 0.98,
@@ -273,14 +296,13 @@ fn prepare(input: DemoInput) -> anyhow::Result<Prepared> {
     let request: X402LocalReferencePathRequest = serde_json::from_value(json!({
         "schema_version": 1, "discovery_arguments": discovery_arguments,
         "evaluation_request": {
-            "schema_version": 1, "message_type": "evaluation_request", "request_id": "full-orbit-credits-1",
+            "schema_version": 1, "message_type": "evaluation_request", "request_id": call.request_id,
             "resource_id": resource.key.0, "operation": "plan_and_evaluate", "network": payment.network, "intent_text": intent
         },
-        "paid_call_arguments": {"schemaVersion":1, "requestId":"full-orbit-credits-1", "resourceKey":resource.key.0,
-            "arguments":{"intent_text": intent, "network": payment.network}}
+        "paid_call_arguments": call
     }))?;
     let evaluation: X402ServiceEvaluationResponse = serde_json::from_value(json!({
-        "schema_version": 1, "message_type": "evaluation_response", "request_id": "full-orbit-credits-1",
+        "schema_version": 1, "message_type": "evaluation_response", "request_id": request.evaluation_request.request_id,
         "decision": "approved", "exit_code": null, "reason_code": "approved", "action_plan": plan,
         "action_plan_hash": plan_hash, "authority_grants": neurochain::x402_service_boundary::X402AuthorityGrants::none(),
         "underlying_action_submit_allowed": false
@@ -333,7 +355,7 @@ fn write_json(value: Value) -> anyhow::Result<()> {
 fn main() -> anyhow::Result<()> {
     let mode = std::env::args()
         .nth(1)
-        .ok_or_else(|| anyhow::anyhow!("expected prepare or consume"))?;
+        .ok_or_else(|| anyhow::anyhow!("expected demo command"))?;
     let input = read_json()?;
     if mode == "bind-order" {
         let candidate: BazaarCatalogCandidate = serde_json::from_value(input["candidate"].clone())?;
@@ -343,7 +365,24 @@ fn main() -> anyhow::Result<()> {
             .map_err(|error| anyhow::anyhow!("catalog: {error:?}"))?;
         return write_json(json!(unpaid_binding(&catalog, input["call"].clone())?));
     }
-    let prepared = prepare(serde_json::from_value(input)?)?;
+    if mode == "search" {
+        let query: SearchInput = serde_json::from_value(input)?;
+        return write_json(json!(execute_bazaar_mcp_search(
+            Some(&demo_catalog(&query.terms)?),
+            query.arguments
+        )));
+    }
+    let request: AgentRequest = serde_json::from_value(input)?;
+    if mode == "unpaid" {
+        let catalog = demo_catalog(&request.terms)?;
+        let mut capture = CaptureBinding::default();
+        return write_json(json!(execute_bazaar_mcp_paid_call(
+            Some(&catalog),
+            Some(&mut capture),
+            serde_json::to_value(request.call)?
+        )));
+    }
+    let prepared = prepare(request)?;
     match mode.as_str() {
         "prepare" => write_json(prepared.public),
         "consume" => {

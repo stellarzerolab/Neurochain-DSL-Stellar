@@ -101,9 +101,17 @@ and Node, run `node hackathons/stellar-full-orbit/demo.mjs --transfer-only`.
 
 ### The connected offline request
 
-The demo loads a local Bazaar catalog containing two services with identical
-payment terms. The successful native Soroban SDK test supplies the token
-contract, recipient, amount, authorization and contract events for the
+The offline session starts with a scripted agent goal, “Buy one service
+credit from Alice at https://offline.invalid/credits for up to 5 test
+tokens.” The agent calls the existing
+`search_stellar_bazaar` MCP parity handler. The Rust catalog returns two
+services. The agent chooses the requested resource, checks the quote
+against its budget and asks `proxy_paid_stellar_call` for the order. The
+unpaid response is `payment_required`.
+
+The two services have identical payment terms. The successful native
+Soroban SDK test supplies the token contract, recipient, amount,
+authorization and contract events for the
 offline x402 RPC responses. The discovery result supplies those exact terms
 to the existing Rust intent slot builder, with a fixed `ContractInvoke`
 classification. The canonical typed ActionPlan covers `purchase_credits`.
@@ -120,7 +128,11 @@ verified payment-envelope digest and canonical Rust call digest together in
 a temporary SQLite journal before recording a simulated submission and
 ledger receipt. The Rust product reference coordinator checks discovery,
 policy, proof binding and the actual journal-backed access gate. Each
-access attempt opens a new process and SQLite connection.
+access attempt opens a new process and SQLite connection. The paid-call MCP
+handler returns the resulting code to the agent. On success the local service
+returns the credit receipt with the exact request ID, resource key and call
+digest. The agent checks those fields and the single credit before reporting
+completion.
 
 | Attempt | Observed result |
 | --- | --- |

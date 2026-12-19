@@ -46,10 +46,19 @@ test('one report includes the actual bound offline Bazaar and x402 chain', () =>
   assert.equal(chain.localCredit.callDigest, chain.callDigest);
   assert.equal(chain.correct, 'service_call_authorized');
   assert.equal(chain.replay, 'access_replay_blocked');
+  assert.equal(chain.agent.searchCode, 'search_completed');
+  assert.equal(chain.agent.unpaidCode, 'payment_required');
+  assert.deepEqual(chain.agent.result, { code: 'service_call_authorized', credit: chain.localCredit });
+  assert.deepEqual(chain.agent.pending, { code: 'settlement_pending', credit: null });
+  assert.deepEqual(chain.agent.wrongResource, { code: 'payment_required', credit: null });
+  assert.deepEqual(chain.agent.replay, { code: 'access_replay_blocked', credit: null });
+  assert.deepEqual(chain.agent.concurrentReplay, chain.agent.replay);
   const html = renderReport(stdout, new Date().toISOString(), chainStdout);
   for (const fragment of ['One paid Bazaar request', 'Deterministic policy', 'Groth16 + owner approval', 'x402 exact', 'Delivered once', chain.callDigest, chain.paymentRequestDigest, chain.proofPlanHash]) {
     assert.ok(html.includes(fragment), fragment);
   }
+  assert.ok(html.includes('1 service credit received.'));
+  assert.ok(html.includes('proxy_paid_stellar_call'));
   assert.doesNotMatch(html, /\{\{|<script|<iframe|<link /i);
 });
 
@@ -63,6 +72,11 @@ test('chain report rejects missing, duplicate or unsafe evidence', () => {
     { networkCalls: 1 }, { exactVerify: 'rejected' },
     { wrongResource: 'service_call_authorized' }, { replay: 'service_call_authorized' },
     { otherCallDigest: chain.callDigest }, { policyCommitment: '<script>' }, { approvalUsed: false },
+    { agent: null },
+    { agent: { ...chain.agent, unpaidCode: 'service_call_authorized' } },
+    { agent: { ...chain.agent, selectedResource: 'https://offline.invalid/other-credits' } },
+    { agent: { ...chain.agent, result: { ...chain.agent.result, credit: { ...chain.localCredit, requestId: 'other-order' } } } },
+    { agent: { ...chain.agent, replay: { code: 'access_replay_blocked', credit: chain.localCredit } } },
   ]) {
     assert.throws(() => readChain('FULL_ORBIT_CHAIN ' + JSON.stringify({ ...chain, ...change })));
   }

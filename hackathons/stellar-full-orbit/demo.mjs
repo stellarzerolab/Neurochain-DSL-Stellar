@@ -112,6 +112,27 @@ export function readChain(stdout) {
     'Missing service credit for the original Bazaar order');
   need(typeof chain.asset === 'string' && /^C[A-Z2-7]{55}$/.test(chain.asset), 'Invalid SDK asset address');
   need(typeof chain.payTo === 'string' && /^G[A-Z2-7]{55}$/.test(chain.payTo), 'Invalid SDK recipient address');
+  const agent = chain.agent;
+  const agentFields = {
+    goal: 'Buy one service credit from Alice at https://offline.invalid/credits for up to 5 test tokens.',
+    searchTool: 'search_stellar_bazaar', searchCode: 'search_completed',
+    selectedResource: chain.resource, paidTool: 'proxy_paid_stellar_call',
+    unpaidCode: 'payment_required', orderId: credit.requestId,
+  };
+  for (const [key, value] of Object.entries(agentFields)) need(agent?.[key] === value, 'Invalid agent evidence: ' + key);
+  need(Array.isArray(agent.discoveredResources) && agent.discoveredResources.length === 2 &&
+    agent.discoveredResources.includes(chain.resource) &&
+    agent.discoveredResources.includes('https://offline.invalid/other-credits'), 'Missing both discovered resources');
+  const delivered = agent.result?.credit;
+  need(agent.result?.code === chain.correct && delivered?.credits === 1 &&
+    delivered.requestId === credit.requestId && delivered.resourceKey === credit.resourceKey &&
+    delivered.callDigest === credit.callDigest, 'Agent response does not match the delivered credit');
+  for (const [key, code] of [
+    ['pending', chain.pending], ['wrongResource', chain.wrongResource],
+    ['replay', chain.replay], ['concurrentReplay', chain.replay],
+  ]) {
+    need(agent[key]?.code === code && agent[key]?.credit === null, 'Unexpected service response: ' + key);
+  }
   return chain;
 }
 
@@ -120,7 +141,13 @@ function renderChain(stdout) {
   const chain = readChain(stdout);
   return `<section class="chain">
     <h2>One paid Bazaar request</h2>
-    <p>Five local SDK test tokens (${chain.assetSymbol}) to Alice. The same discovered payment terms reach the actual x402 verifier and the exact Rust service-access gate.</p>
+    <p>Offline scripted agent session · local SDK test tokens (${chain.assetSymbol})</p>
+    <div class="agent-session">
+      <div class="agent-request"><b>User request</b><p>${chain.agent.goal}</p></div>
+      <div class="agent-exchange"><b>Agent → Bazaar</b><code>${chain.agent.searchTool}</code><p>Found ${chain.agent.discoveredResources.length} services. Selected <code>${chain.agent.selectedResource}</code></p></div>
+      <div class="agent-exchange"><b>Service → Agent</b><code>${chain.agent.unpaidCode}</code><p>Order ${chain.agent.orderId} · 5 tokens to Alice</p></div>
+      <div class="agent-delivery"><b>Service → Agent</b><code>${chain.agent.paidTool} · ${chain.agent.result.code}</code><p><strong>${chain.agent.result.credit.credits} service credit received.</strong> Order ${chain.agent.result.credit.requestId} completed after simulated settlement.</p></div>
+    </div>
     <ol class="steps">
       <li><b>Bazaar discovery</b><span>Exact resource identified · payment required</span></li>
       <li><b>Typed ActionPlan</b><span>Purchase credits · 5 tokens · Alice</span></li>
@@ -135,7 +162,7 @@ function renderChain(stdout) {
       <div><b>Pending settlement</b><span>Access blocked</span></div>
       <div><b>Different resource</b><span>Payment required</span></div>
       <div><b>Correct paid call</b><span class="chain-ok">Delivered once</span></div>
-      <div><b>Replay</b><span>Access blocked</span></div>
+      <div><b>Replay / concurrent repeat</b><span>Access blocked · 0 extra credits</span></div>
     </div>
     <details><summary>Inspect the exact binding</summary>
       <dl class="chain-digests"><dt>Resource</dt><dd><code>${chain.resource}</code></dd>
@@ -148,7 +175,7 @@ function renderChain(stdout) {
       <dt>Other resource digest</dt><dd><code>${chain.otherCallDigest}</code></dd>
       <dt>Verified x402 request digest</dt><dd><code>${chain.paymentRequestDigest}</code></dd></dl>
     </details>
-    <p class="chain-note">The local Soroban SDK supplies proof and transfer events. Owner authorization and settlement use test fixtures. A fresh SQLite connection confirmed one local service credit after concurrent requests and replay.</p>
+    <p class="chain-note">The scripted agent calls the existing MCP parity handlers and Rust service-access gate. The local Soroban SDK supplies proof and transfer events. Owner authorization and settlement use test fixtures. The agent received a credit response and a fresh SQLite connection confirmed exactly one local service credit after concurrent requests and replay.</p>
   </section>`;
 }
 
@@ -196,6 +223,11 @@ async function main() {
     console.log('Checking Bazaar discovery, ActionPlan, policy, Groth16, x402 exact and settled access.');
     chainStdout = runFullOrbitChain();
     process.stdout.write(chainStdout);
+    const { agent } = readChain(chainStdout);
+    console.log(`User: ${agent.goal}`);
+    console.log(`Agent: ${agent.searchTool} found ${agent.discoveredResources.length} services; selected ${agent.selectedResource}`);
+    console.log(`Service: ${agent.unpaidCode} | order ${agent.orderId}`);
+    console.log(`Agent received: ${agent.result.credit.credits} service credit | order ${agent.result.credit.requestId} | replay ${agent.replay.code}`);
     receipt = await readCreditReceipt();
     console.log(`Recorded Testnet payment ${receipt.settlement.transactionHash} | 5 NCPT to Alice | fee ${receipt.feeChargedStroops} stroops`);
     console.log(`Local Bazaar order ${receipt.delivery.credit.requestId} | credits: ${receipt.delivery.credit.credits} | other resource: payment required | replay: blocked`);

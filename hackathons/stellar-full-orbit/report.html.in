@@ -56,6 +56,13 @@ aside details p{padding-bottom:18px}
 .links{flex-wrap:wrap;gap:10px 20px;margin-top:8px}
 a{color:var(--green);text-underline-offset:4px;font-weight:600;font-size:14px}
 .chain{margin:36px 0;padding:26px;background:white;border:1px solid var(--stroke);border-radius:16px}
+.agent-session{display:grid;gap:12px;margin:20px 0;padding:18px;background:#f4f6f1;border-radius:12px}
+.agent-session>div{border:1px solid var(--stroke);padding:14px;border-radius:10px;background:white;min-width:0}
+.agent-session p{margin-top:5px;overflow-wrap:anywhere}
+.agent-session .agent-request{background:#092f38;color:white}
+.agent-request p{color:#dcf2ec}
+.agent-session .agent-delivery{border-color:#9dcab2;background:#edf8ef}
+.agent-delivery strong{color:var(--green)}
 .steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding:0;list-style:none;margin:20px 0;counter-reset:step}
 .steps li{border:1px solid var(--stroke);padding:16px;border-radius:10px;display:grid;gap:7px;counter-increment:step}
 .steps li:before{content:counter(step);color:var(--green);font:600 14px/1.5 var(--mono)}

@@ -121,11 +121,6 @@ if (fullOrbit) {
   assert.equal(snapshot.payerBalanceAfter, "70000000");
   assert.equal(snapshot.recipientBalanceAfter, amount.toString());
   fullOrbitBridge = await import("./full-orbit-bazaar.mjs");
-  fullOrbitContext = fullOrbitBridge.prepareFullOrbitBazaar({
-    payer, asset, assetSymbol: snapshot.assetSymbol, amount: requirements.amount, payTo, network: requirements.network,
-  }, snapshot);
-  assert.deepEqual({ ...fullOrbitContext.original.payment, extra: requirements.extra }, requirements);
-  requirements = { ...fullOrbitContext.original.payment, extra: requirements.extra };
 }
 
 const http = require("node:http");
@@ -148,6 +143,13 @@ try {
   replace(https, "request", reject("HTTPS"));
   replace(globalThis, "fetch", reject("fetch"));
   replace(rpc.Server.prototype, "sendTransaction", reject("submission"));
+  if (fullOrbit) {
+    fullOrbitContext = await fullOrbitBridge.prepareFullOrbitBazaar({
+      payer, asset, assetSymbol: snapshot.assetSymbol, amount: requirements.amount, payTo, network: requirements.network,
+    }, snapshot);
+    assert.deepEqual({ ...fullOrbitContext.original.payment, extra: requirements.extra }, requirements);
+    requirements = { ...fullOrbitContext.original.payment, extra: requirements.extra };
+  }
   replace(rpc.Server.prototype, "simulateTransaction", async (input) => {
     assert.equal(input.signatures.length, 0);
     assert.equal(input.operations.length, 1);
