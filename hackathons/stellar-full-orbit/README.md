@@ -38,8 +38,19 @@ the NeuroChain ActionPlan, deterministic policy, Groth16 proof, x402
 exact verification and delivery of a local service credit. The 18 December
 Testnet receipt is separate evidence of actual payment settlement.
 
-The [next Testnet order and its read-only preflight](testnet-credit-preflight.md)
-bind one planned 5 NCPT payment to one local Bazaar credit.
+### One Testnet payment delivered one Bazaar credit
+
+On 19 December, the facilitator paid Alice **5 NCPT** for order
+`full-orbit-ncpt-credit-20261219-01`. Stellar confirmed the transfer in
+ledger **6,334,061** and charged **23,818 stroops**. After confirmation,
+the local Bazaar service recorded **one credit** for that order. Another
+resource using the same payment received zero credits. Repeating the original
+request after reopening the journal left the count at one.
+[View the payment on Stellar Testnet](https://stellar.expert/explorer/testnet/tx/ea89bf7901e456ba77a064e966d8d81369cc15ef7d8fe15e5f4c772f7a219792).
+
+The full offline demo rebuilds the [original order binding](testnet-credit-preflight.md)
+and checks it against the [captured settlement and local delivery row](testnet-credit-receipt.json).
+The explorer shows the token transfer. The service journal records the credit.
 
 ## How to run
 
@@ -77,7 +88,9 @@ node hackathons/stellar-full-orbit/demo.mjs
 
 Allow several minutes for the first release build. Expect **2 passed**
 from the transfer checks and one `FULL_ORBIT_CHAIN` result with `grants: 1`
-and `deliveries: 1`. Its `localCredit` identifies the order that received the credit.
+and `deliveries: 1`. Its `localCredit` identifies the simulated order. The
+separate `Recorded Testnet payment` line and the HTML report show the 19 December
+payment and the corresponding Bazaar order's one local credit.
 Open the file URL printed at the end for an interactive report, or read the
 same checks in the terminal. The report is self-contained. Only the optional
 explorer links need internet access. A failed or incomplete run exits with an

@@ -119,6 +119,7 @@ footer{border-top:1px solid var(--stroke);font:12px/1.6 var(--mono);color:var(--
     <div><dt>Approval #1</dt><dd>Unused → <b>Used</b></dd></div>
   </dl>
 </div>
+{{CREDIT_RECEIPT}}
 {{CHAIN}}
 <div class="columns">
   <section>

@@ -31,4 +31,6 @@ Exit 2 lists missing on-chain prerequisites and leaves the fee unmeasured. Once 
 3. Recheck the unsigned facilitator envelope, its fresh simulation and total fee against the cap before signing. Record its transaction hash before a single submission. An uncertain outcome requires reconciliation using that hash.
 4. Confirm the recorded transaction independently on Testnet. Check its successful result, exact token movement and permit use. Pass the matching observation and original binding to `deliverBazaarCredit`. Verify one stored credit for the paid order. The other resource and replay must receive zero.
 
-The preparation command ends at the unsigned check. The earlier Testnet payment belongs to a different request.
+The preparation command ends at the unsigned check. This order settled on
+19 December and its permit was consumed. The [recorded payment and delivery](testnet-credit-receipt.json)
+can be inspected offline with the [Full Orbit demo](README.md#how-to-run).

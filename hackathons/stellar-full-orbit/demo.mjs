@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
+import { readCreditReceipt } from './testnet-credit-receipt.mjs';
 
 const pilot = 'full_orbit::recorded_transfer_and_approval_share_one_operation';
 const walkthrough = 'transfer::exact_owner_approval_transfers_once_and_rolls_back_on_token_failure';
@@ -151,7 +152,22 @@ function renderChain(stdout) {
   </section>`;
 }
 
-export function renderReport(stdout, now, chainStdout = null) {
+function renderCreditReceipt(receipt) {
+  if (!receipt) return '';
+  const { settlement, delivery, feeChargedStroops } = receipt;
+  return `<section class="chain">
+    <h2>5 NCPT on Testnet, one Bazaar credit</h2>
+    <p>On 19 December 2026, the x402 facilitator settled a payment to Alice in ledger ${settlement.ledger.toLocaleString('en-US')}.
+    The network charged ${Number(feeChargedStroops).toLocaleString('en-US')} stroops.</p>
+    <dl class="chain-digests"><dt>Paid Bazaar order</dt><dd><code>${delivery.credit.requestId}</code></dd>
+    <dt>Local service credits delivered</dt><dd>${delivery.credit.credits}</dd></dl>
+    <p>The local delivery journal recorded the credit after settlement. A request for another resource received zero credits.
+    Reopening the journal and repeating the original request also yielded zero additional credits.</p>
+    <div class="links"><a href="https://stellar.expert/explorer/testnet/tx/${settlement.transactionHash}" rel="noreferrer">View the payment on Stellar Testnet ↗</a></div>
+  </section>`;
+}
+
+export function renderReport(stdout, now, chainStdout = null, receipt = null) {
   const { tx, plan } = readRun(stdout);
   const rows = checks.map(([question, line, why]) => {
     const outcome = line.split(' -> ')[1];
@@ -162,12 +178,12 @@ export function renderReport(stdout, now, chainStdout = null) {
   }).join('\n');
   const report = readFileSync(new URL('report.html.in', import.meta.url), 'utf8')
     .replaceAll('{{TX}}', tx).replaceAll('{{PLAN}}', plan).replace('{{RUN}}', now).replace('{{CASES}}', rows)
-    .replace('{{CHAIN}}', renderChain(chainStdout));
+    .replace('{{CREDIT_RECEIPT}}', renderCreditReceipt(receipt)).replace('{{CHAIN}}', renderChain(chainStdout));
   need(!report.includes('{{'), 'Unresolved report field');
   return report;
 }
 
-function main() {
+async function main() {
   const args = process.argv.slice(2);
   need(args.length === 0 || (args.length === 1 && args[0] === '--transfer-only'), 'Expected no arguments or --transfer-only');
   console.log('NeuroChain   /   Full Orbit     ·     Offline verification');
@@ -175,13 +191,17 @@ function main() {
   const stdout = runChecks();
   process.stdout.write(stdout);
   let chainStdout = null;
+  let receipt = null;
   if (args.length === 0) {
     console.log('Checking Bazaar discovery, ActionPlan, policy, Groth16, x402 exact and settled access.');
     chainStdout = runFullOrbitChain();
     process.stdout.write(chainStdout);
+    receipt = await readCreditReceipt();
+    console.log(`Recorded Testnet payment ${receipt.settlement.transactionHash} | 5 NCPT to Alice | fee ${receipt.feeChargedStroops} stroops`);
+    console.log(`Local Bazaar order ${receipt.delivery.credit.requestId} | credits: ${receipt.delivery.credit.credits} | other resource: payment required | replay: blocked`);
   }
   const now = new Date().toISOString();
-  const report = renderReport(stdout, now, chainStdout);
+  const report = renderReport(stdout, now, chainStdout, receipt);
   const directory = resolve(root, 'target/full-orbit');
   mkdirSync(directory, { recursive: true });
   const file = resolve(directory, 'report-' + now.replaceAll(':', '-') + '.html');
@@ -193,7 +213,7 @@ function main() {
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   try {
-    main();
+    await main();
   } catch (error) {
     console.error('No new report. ' + error.message);
     process.exitCode = 1;

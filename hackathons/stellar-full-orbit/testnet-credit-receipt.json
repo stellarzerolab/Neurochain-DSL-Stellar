@@ -1,0 +1,40 @@
+{
+  "settlement": {
+    "status": "observed",
+    "outcome": "succeeded",
+    "transactionHash": "ea89bf7901e456ba77a064e966d8d81369cc15ef7d8fe15e5f4c772f7a219792",
+    "ledger": 6334061
+  },
+  "network": "stellar:testnet",
+  "payer": "CB7DX7DZFTPNPC4FZCGJBHKCSAVMUJ5A6UEQDMOM7IVH2JCHCFIE3EW5",
+  "asset": "CC2QTZ7YLGANBZ7PTQVCO2LL2MHXNKCKT2DFC6PIB4CIVRUN5UCYLYHT",
+  "payTo": "GCON3IH3UOR5IFRMP7PJTBDMD37YM2HUTV74DJGOPVM7RV5ISGQB5WXE",
+  "amount": "50000000",
+  "feeChargedStroops": "23818",
+  "feeBidStroops": "29825",
+  "requestDigest": "10ccf73f4f80ca57d42317e3e11a1fd0b6a89e59d3eec4f617309bb8215ee7f8",
+  "delivery": {
+    "access": {
+      "status": "authorized",
+      "transactionHash": "ea89bf7901e456ba77a064e966d8d81369cc15ef7d8fe15e5f4c772f7a219792",
+      "ledger": 6334061
+    },
+    "credit": {
+      "requestId": "full-orbit-ncpt-credit-20261219-01",
+      "resourceKey": "mcp:https://offline.invalid/credits#deliver_credits",
+      "callDigest": "a1b725057acb0540a0fc2b5ab74501ff454cfcea370422d369f7047b8095033e",
+      "credits": 1
+    }
+  },
+  "storedCredits": [
+    {
+      "call_digest": "a1b725057acb0540a0fc2b5ab74501ff454cfcea370422d369f7047b8095033e",
+      "request_id": "full-orbit-ncpt-credit-20261219-01",
+      "resource_key": "mcp:https://offline.invalid/credits#deliver_credits",
+      "arguments_digest": "fa518fa174dc95d924b4e1a8a8899484e0d893ae76a3c3bd205ae6a1bace9ca7",
+      "credits": 1
+    }
+  ],
+  "wrongResource": "payment_required",
+  "replay": "access_replay_blocked"
+}

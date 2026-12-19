@@ -12,7 +12,7 @@ This repository contains the Stellar integration layer for NeuroChain DSL.
 
 Check the Groth16 proof from a recorded Stellar Testnet transfer of 5 NCPT
 to Alice. Run the connected Bazaar, ActionPlan, deterministic policy,
-Groth16 and x402 exact demo offline. The paid Bazaar order receives one local service credit. Explore
+Groth16 and x402 exact demo offline. Inspect the [19 December payment and the paid Bazaar order’s one local credit](hackathons/stellar-full-orbit/README.md#one-testnet-payment-delivered-one-bazaar-credit). Explore
 changed amounts, recipients, resources and replay. The demo needs no wallet
 or server.
 

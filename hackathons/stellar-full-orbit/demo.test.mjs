@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import { readChain, readRun, renderReport, runChecks, runFullOrbitChain } from './demo.mjs';
+import { readCreditReceipt, verifyCreditReceipt } from './testnet-credit-receipt.mjs';
 
 const stdout = runChecks();
 const chainStdout = runFullOrbitChain();
@@ -63,5 +65,30 @@ test('chain report rejects missing, duplicate or unsafe evidence', () => {
     { otherCallDigest: chain.callDigest }, { policyCommitment: '<script>' }, { approvalUsed: false },
   ]) {
     assert.throws(() => readChain('FULL_ORBIT_CHAIN ' + JSON.stringify({ ...chain, ...change })));
+  }
+});
+
+test('the full report links the recorded payment to the single local credit', async () => {
+  const receipt = await readCreditReceipt();
+  const html = renderReport(stdout, new Date().toISOString(), chainStdout, receipt);
+  assert.ok(html.includes('https://stellar.expert/explorer/testnet/tx/' + receipt.settlement.transactionHash));
+  assert.ok(html.includes('23,818 stroops'));
+  assert.ok(html.includes('full-orbit-ncpt-credit-20261219-01'));
+  assert.ok(html.includes('Local service credits delivered</dt><dd>1</dd>'));
+});
+
+test('settlement and local delivery must agree with the pre-bound order', async () => {
+  const { order, prepareOrder } = await import('../../services/x402-stellar-facilitator/scripts/prepare-testnet-credit.mjs');
+  const prepared = prepareOrder();
+  const receipt = JSON.parse(readFileSync(new URL('testnet-credit-receipt.json', import.meta.url), 'utf8'));
+  for (const change of [
+    { settlement: { ...receipt.settlement, outcome: 'failed' } },
+    { delivery: { ...receipt.delivery, access: { ...receipt.delivery.access, transactionHash: '0'.repeat(64) } } },
+    { storedCredits: [] }, { storedCredits: [...receipt.storedCredits, ...receipt.storedCredits] },
+    { storedCredits: [{ ...receipt.storedCredits[0], credits: 2 }] },
+    { storedCredits: [{ ...receipt.storedCredits[0], resource_key: 'another-service' }] },
+    { requestDigest: 'a'.repeat(64) }, { feeBidStroops: '75001' }, { replay: 'authorized' },
+  ]) {
+    assert.throws(() => verifyCreditReceipt({ ...receipt, ...change }, order, prepared));
   }
 });
