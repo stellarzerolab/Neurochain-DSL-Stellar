@@ -18,6 +18,31 @@ or server.
 
 [Try the offline Soroban transfer test](hackathons/stellar-real-world-zk/soroban/README.md#offline-one-time-transfer-test).
 
+### Build and test the Soroban contract
+
+The repository root is the main NeuroChain CLI crate. Use the Soroban
+package's own manifest and lockfile to build the contract and run its tests.
+On a fresh machine, install the `wasm32v1-none` Rust target and fetch the
+Soroban dependencies once:
+
+```sh
+rustup target add wasm32v1-none
+cargo fetch --locked --manifest-path hackathons/stellar-real-world-zk/soroban/Cargo.toml
+```
+
+With the dependencies cached, run these two commands from the repository root:
+
+```sh
+cargo build --offline --locked --release --lib --target wasm32v1-none --manifest-path hackathons/stellar-real-world-zk/soroban/Cargo.toml
+cargo test --offline --locked --release --manifest-path hackathons/stellar-real-world-zk/soroban/Cargo.toml
+```
+
+The build produces `neurochain_zk_guardrail_soroban.wasm` under the Soroban
+package's `target/wasm32v1-none/release/` directory. The tests include
+verification of bundled genuine Groth16 proofs, tamper rejection and replay
+protection. See the [Soroban contract guide](hackathons/stellar-real-world-zk/soroban/README.md)
+for the transfer walkthrough and compiled WASM integration tests.
+
 Run the whole local product path before choosing an integration surface:
 
 A fresh clone needs Rust/Cargo and the locked Rust dependencies in the local
