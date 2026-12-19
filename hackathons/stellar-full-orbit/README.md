@@ -38,6 +38,9 @@ the NeuroChain ActionPlan, deterministic policy, Groth16 proof, x402
 exact verification and delivery of a local service credit. The 18 December
 Testnet receipt is separate evidence of actual payment settlement.
 
+The [next Testnet order and its read-only preflight](testnet-credit-preflight.md)
+bind one planned 5 NCPT payment to one local Bazaar credit.
+
 ## How to run
 
 From the repository root, use Rust with Cargo, Node.js (tested with

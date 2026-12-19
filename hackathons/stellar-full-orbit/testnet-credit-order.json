@@ -1,0 +1,18 @@
+{
+  "requestId": "full-orbit-ncpt-credit-20261219-01",
+  "resourceUrl": "https://offline.invalid/credits",
+  "toolName": "deliver_credits",
+  "network": "stellar:testnet",
+  "asset": "CC2QTZ7YLGANBZ7PTQVCO2LL2MHXNKCKT2DFC6PIB4CIVRUN5UCYLYHT",
+  "amount": "50000000",
+  "payTo": "GCON3IH3UOR5IFRMP7PJTBDMD37YM2HUTV74DJGOPVM7RV5ISGQB5WXE",
+  "payer": "CB7DX7DZFTPNPC4FZCGJBHKCSAVMUJ5A6UEQDMOM7IVH2JCHCFIE3EW5",
+  "payerSalt": "71b971f2de84c311e70ba1a1a3a9dcb5333b70475c51b679e392e0d52ae750d5",
+  "attestation": "CDJDINFAMXQ3RTI3G4BS3NYQCNSM4UTKACWIZIAAU6CEBCTXOPBMKRSR",
+  "proofJournalDigest": "0e4a4674088bddeeabdda454ccc12293868884ac4a66e7d2b1feda420471665b",
+  "expectedRequestDigest": "10ccf73f4f80ca57d42317e3e11a1fd0b6a89e59d3eec4f617309bb8215ee7f8",
+  "owner": "GDBUFJ32XXRAKTUIKVL3RRNH4DV6RQN6BERXRIQC5BPBN3ZAILYTGXKJ",
+  "credits": 1,
+  "inclusionFeeStroops": 1000,
+  "maxTransactionFeeStroops": 75000
+}

@@ -286,24 +286,12 @@ fn prepare(input: DemoInput) -> anyhow::Result<Prepared> {
         "underlying_action_submit_allowed": false
     }))?;
     evaluation.validate().map_err(anyhow::Error::msg)?;
-    let mut capture = CaptureBinding::default();
-    let unpaid = execute_bazaar_mcp_paid_call(
-        Some(&catalog),
-        Some(&mut capture),
-        request.paid_call_arguments.clone(),
-    );
-    ensure!(
-        unpaid.code == "payment_required",
-        "unpaid request must require payment"
-    );
-    let binding = capture
-        .0
-        .ok_or_else(|| anyhow::anyhow!("canonical call binding missing"))?;
+    let binding = unpaid_binding(&catalog, request.paid_call_arguments.clone())?;
     let public = json!({
         "binding": binding, "payment": payment, "actionPlan": evaluation.action_plan,
         "actionPlanHash": plan_hash, "proofPlanHash": evidence.action_plan_hash,
         "policyCommitment": evidence.policy_commitment, "policyVersion": evidence.policy_version,
-        "policyDecision": evidence.attested_decision.status, "unpaid": unpaid.code
+        "policyDecision": evidence.attested_decision.status, "unpaid": "payment_required"
     });
     Ok(Prepared {
         catalog,
@@ -312,6 +300,22 @@ fn prepare(input: DemoInput) -> anyhow::Result<Prepared> {
         zk,
         public,
     })
+}
+
+fn unpaid_binding(
+    catalog: &BazaarCatalog,
+    arguments: Value,
+) -> anyhow::Result<BazaarPaidCallBinding> {
+    let mut capture = CaptureBinding::default();
+    let unpaid = execute_bazaar_mcp_paid_call(Some(catalog), Some(&mut capture), arguments);
+    anyhow::ensure!(
+        unpaid.code == "payment_required",
+        "invalid unpaid call: {}",
+        unpaid.code
+    );
+    capture
+        .0
+        .ok_or_else(|| anyhow::anyhow!("canonical call binding missing"))
 }
 
 fn read_json() -> anyhow::Result<Value> {
@@ -330,7 +334,16 @@ fn main() -> anyhow::Result<()> {
     let mode = std::env::args()
         .nth(1)
         .ok_or_else(|| anyhow::anyhow!("expected prepare or consume"))?;
-    let prepared = prepare(serde_json::from_value(read_json()?)?)?;
+    let input = read_json()?;
+    if mode == "bind-order" {
+        let candidate: BazaarCatalogCandidate = serde_json::from_value(input["candidate"].clone())?;
+        let mut catalog = BazaarCatalog::default();
+        catalog
+            .insert(candidate, 1_723_000_001)
+            .map_err(|error| anyhow::anyhow!("catalog: {error:?}"))?;
+        return write_json(json!(unpaid_binding(&catalog, input["call"].clone())?));
+    }
+    let prepared = prepare(serde_json::from_value(input)?)?;
     match mode.as_str() {
         "prepare" => write_json(prepared.public),
         "consume" => {
