@@ -74,6 +74,92 @@ fn register_guardrail_contract(
 }
 
 #[test]
+#[ignore = "requires a newly generated local Full Orbit proof"]
+fn generated_live_credit_proof_matches_the_prospective_payer() {
+    use neurochain_zk_guardrail_contract::{TypedActionPlan, TypedArg, TypedValue};
+
+    let path = std::env::var("NC_FULL_ORBIT_PROOF_PATH").expect("local public proof path");
+    let payer = std::env::var("NC_FULL_ORBIT_TEST_PAYER").expect("prospective payer");
+    let recipient = std::env::var("NC_FULL_ORBIT_TEST_RECIPIENT").expect("test recipient");
+    let fixture: Groth16Fixture =
+        serde_json::from_slice(&std::fs::read(path).expect("read local proof"))
+            .expect("decode local proof");
+    assert_eq!(fixture.schema_version, 1);
+    let pinned: Groth16Fixture =
+        serde_json::from_str(include_str!("../../fixtures/groth16_approved.json"))
+            .expect("pinned evaluator");
+    assert_eq!(fixture.image_id_hex, pinned.image_id_hex);
+    let raw_seal = decode_hex(&fixture.seal_hex);
+    assert_eq!(&raw_seal[..4], &CURRENT_SELECTOR);
+    let raw_journal = decode_hex(&fixture.journal_hex);
+    let journal = PublicJournal::decode(&raw_journal).expect("public journal");
+
+    let env = Env::default();
+    assert_eq!(Address::from_str(&env, &payer).to_string().len(), 56);
+    assert_eq!(Address::from_str(&env, &recipient).to_string().len(), 56);
+    let plan = TypedActionPlan {
+        schema_version: 1,
+        intent_label: "ContractInvoke",
+        action_kind: "soroban_contract_invoke",
+        contract_id: &payer,
+        function: "purchase_credits",
+        args: &[
+            TypedArg {
+                name: "amount",
+                value: TypedValue::U64(50_000_000),
+            },
+            TypedArg {
+                name: "asset",
+                value: TypedValue::Symbol("NCPT"),
+            },
+            TypedArg {
+                name: "recipient",
+                value: TypedValue::Address(&recipient),
+            },
+        ],
+        intent_confidence_bps: 9800,
+    };
+    let plan_hash = env.crypto().sha256(&Bytes::from_slice(
+        &env,
+        &plan.canonical_preimage().expect("expected action plan"),
+    ));
+    assert_eq!(plan_hash.to_array(), journal.action_plan_hash);
+    let journal_bytes = Bytes::from_slice(&env, &raw_journal);
+    assert_eq!(
+        env.crypto().sha256(&journal_bytes).to_array(),
+        decode_digest(&fixture.journal_digest_hex)
+    );
+
+    env.mock_all_auths();
+    let verifier_id = env.register(RiscZeroGroth16Verifier, ());
+    let admin = Address::generate(&env);
+    let router_id = env.register(RiscZeroVerifierRouter, (admin,));
+    RiscZeroVerifierRouterClient::new(&env, &router_id)
+        .add_verifier(&BytesN::from_array(&env, &CURRENT_SELECTOR), &verifier_id);
+    let image_id = BytesN::from_array(&env, &decode_digest(&fixture.image_id_hex));
+    let contract_id = register_guardrail(&env, router_id, image_id, &journal);
+    let client = NeuroChainZkGuardrailClient::new(&env, &contract_id);
+    let seal = Bytes::from_slice(&env, &raw_seal);
+    let accepted = client.verify(&seal, &journal_bytes);
+    assert_eq!(
+        accepted.next_step,
+        NextStep::EligibleForSeparateApprovalFlow
+    );
+    assert_eq!(
+        accepted.action_plan_hash.to_array(),
+        journal.action_plan_hash
+    );
+    assert!(!client.is_consumed(&accepted.audit_nullifier));
+    let mut changed_seal = raw_seal;
+    changed_seal[10] ^= 1;
+    assert_eq!(
+        client.try_verify(&Bytes::from_slice(&env, &changed_seal), &journal_bytes),
+        Err(Ok(AttestationError::InvalidAttestation))
+    );
+    assert!(!client.is_consumed(&accepted.audit_nullifier));
+}
+
+#[test]
 fn patched_route_rejects_legacy_and_tampering_without_consuming() {
     let env = Env::default();
     env.mock_all_auths();
