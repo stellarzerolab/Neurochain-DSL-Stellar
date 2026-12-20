@@ -23,10 +23,15 @@ const minor = value => {
 const sha = (tag, value) => createHash("sha256").update(tag + "\0").update(JSON.stringify(value)).digest("hex");
 const proofFile = new URL("hackathons/stellar-real-world-zk/soroban/target/testnet-bazaar-order-20261219/public-proof.json", root);
 
-export function withinCap(resourceFee, envelopeFee) {
+function validFeeCap(authorizedMaxFee) {
+  return Number.isSafeInteger(authorizedMaxFee) && authorizedMaxFee >= order.inclusionFeeStroops;
+}
+
+export function withinCap(resourceFee, envelopeFee, authorizedMaxFee = order.maxTransactionFeeStroops) {
+  if (!validFeeCap(authorizedMaxFee)) return false;
   if (![resourceFee, envelopeFee].every(fee => typeof fee === "string" && /^\d+$/.test(fee))) return false;
   const required = BigInt(resourceFee) + BigInt(order.inclusionFeeStroops);
-  return required <= BigInt(envelopeFee) && BigInt(envelopeFee) <= BigInt(order.maxTransactionFeeStroops);
+  return required <= BigInt(envelopeFee) && BigInt(envelopeFee) <= BigInt(authorizedMaxFee);
 }
 
 export function checkPaymentOffer(payment, prepared) {
@@ -66,11 +71,12 @@ function paymentRequestDigest(offer, order) {
   });
 }
 
-function prepareBoundOrder(order, resourceUrl) {
+function prepareBoundOrder(order, resourceUrl, authorizedMaxFee = 75000) {
   assert.equal(order.network, "stellar:testnet");
   assert.equal(order.amount, "50000000");
   assert.equal(order.credits, 1);
-  assert.equal(order.maxTransactionFeeStroops, 75000);
+  assert.ok(validFeeCap(authorizedMaxFee));
+  assert.equal(order.maxTransactionFeeStroops, authorizedMaxFee);
   assert.equal(order.asset, asset.contractId(Networks.TESTNET));
   assert.equal(derivePayer(order.owner, order.payerSalt), order.payer);
   const payment = { scheme: "exact", network: order.network, amount: order.amount, asset: order.asset,
@@ -98,7 +104,7 @@ function prepareBoundOrder(order, resourceUrl) {
 // The historical proof digest and receipt must never be copied into this run.
 // This function only derives public identifiers and runs the existing Rust
 // binding code offline. It has no signer, deployment, RPC or settlement path.
-export function prepareLiveCreditOrder(runId, payerSalt) {
+export function prepareLiveCreditOrder(runId, payerSalt, authorizedMaxFee = order.maxTransactionFeeStroops) {
   assert.match(runId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   const payer = derivePayer(order.owner, payerSalt);
   assert.notEqual(payer, order.payer, "historical payer cannot be reused");
@@ -117,9 +123,9 @@ export function prepareLiveCreditOrder(runId, payerSalt) {
     owner: order.owner,
     credits: order.credits,
     inclusionFeeStroops: order.inclusionFeeStroops,
-    maxTransactionFeeStroops: order.maxTransactionFeeStroops,
+    maxTransactionFeeStroops: authorizedMaxFee,
   };
-  const prepared = prepareBoundOrder(liveOrder, liveOrder.resourceUrl);
+  const prepared = prepareBoundOrder(liveOrder, liveOrder.resourceUrl, authorizedMaxFee);
   return { order: liveOrder, ...prepared };
 }
 
@@ -168,7 +174,7 @@ export function prepareLiveCreditProofInput(prepared, commitmentSalt, auditNonce
 // Check the exact unsigned payment payload for the prepared run before it
 // reaches a facilitator. Cryptographic proof and ledger verification remain
 // separate requirements.
-export function checkLivePaymentOffer(payment, prepared) {
+export function checkLivePaymentOffer(payment, prepared, authorizedMaxFee = order.maxTransactionFeeStroops) {
   checkOfferTerms(payment, prepared);
   const live = prepared.order;
   assert.equal(live.network, order.network);
@@ -177,7 +183,8 @@ export function checkLivePaymentOffer(payment, prepared) {
   assert.equal(live.payTo, order.payTo);
   assert.equal(live.amount, order.amount);
   assert.equal(live.credits, order.credits);
-  assert.equal(live.maxTransactionFeeStroops, order.maxTransactionFeeStroops);
+  assert.ok(validFeeCap(authorizedMaxFee));
+  assert.equal(live.maxTransactionFeeStroops, authorizedMaxFee);
   assert.equal(live.inclusionFeeStroops, order.inclusionFeeStroops);
   assert.equal(live.payer, derivePayer(order.owner, live.payerSalt));
   assert.equal(prepared.offer.resource.url, order.resourceUrl);
@@ -269,11 +276,11 @@ async function inspectTestnet(prepared) {
 // Explicit read-only Testnet preflight for an operator-selected new slot.
 // Callers must separately authorize the network access. The existing pinned
 // order's report and its proof remain unchanged.
-export async function inspectLiveTestnetCreditOrder(runId, payerSalt, proof, feeSponsor) {
+export async function inspectLiveTestnetCreditOrder(runId, payerSalt, proof, feeSponsor, authorizedMaxFee = order.maxTransactionFeeStroops) {
   assert.ok(StrKey.isValidEd25519PublicKey(feeSponsor), "expected a public Testnet fee sponsor");
   assert.notEqual(feeSponsor, order.owner, "public demo must not use the owner's key");
   assert.notEqual(feeSponsor, order.payTo, "use a dedicated fee sponsor");
-  const prepared = prepareLiveCreditOrder(runId, payerSalt);
+  const prepared = prepareLiveCreditOrder(runId, payerSalt, authorizedMaxFee);
   const pinned = JSON.parse(readFileSync(new URL("hackathons/stellar-real-world-zk/fixtures/groth16_approved.json", root)));
   assert.equal(proof.schema_version, 1);
   assert.equal(proof.image_id_hex, pinned.image_id_hex);
@@ -282,7 +289,8 @@ export async function inspectLiveTestnetCreditOrder(runId, payerSalt, proof, fee
   const digest = hash(Buffer.from(proof.journal_hex, "hex")).toString("hex");
   assert.equal(proof.journal_digest_hex, digest);
   assert.notEqual(digest, order.proofJournalDigest, "historical proof cannot prepare a new payer");
-  const inspection = await inspectPreparedTestnetOrder(prepared.order, prepared, proof, checkLivePaymentOffer, false, feeSponsor);
+  const checkOffer = (payment, prepared) => checkLivePaymentOffer(payment, prepared, authorizedMaxFee);
+  const inspection = await inspectPreparedTestnetOrder(prepared.order, prepared, proof, checkOffer, false, feeSponsor);
   return { ...prepared, inspection };
 }
 
@@ -343,7 +351,7 @@ async function inspectPreparedTestnetOrder(order, prepared, proof, checkOffer, c
   assert.equal(used(changes[0].after), true);
   const envelope = rpc.assembleTransaction(sponsored, simulation).build();
   assert.equal(envelope.signatures.length, 0);
-  assert.ok(withinCap(simulation.minResourceFee, envelope.fee),
+  assert.ok(withinCap(simulation.minResourceFee, envelope.fee, order.maxTransactionFeeStroops),
     `Testnet fee exceeds the cap or envelope underfunded (resource ${simulation.minResourceFee}, total ${envelope.fee}, cap ${order.maxTransactionFeeStroops})`);
   const deny = async () => { throw Error("Read-only verifier"); };
   const verifier = new ExactStellarScheme([{ address: feeSponsor, signTransaction: deny, signAuthEntry: deny }], {

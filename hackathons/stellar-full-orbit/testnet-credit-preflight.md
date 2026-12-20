@@ -90,6 +90,12 @@ read-only RPC simulation and exact facilitator checks as the recorded order
 and requires separate authorization for network access. The old proof digest
 and malformed proof metadata are rejected before contacting RPC.
 
+The default transfer ceiling is 75,000 stroops. A separately authorized
+operator override must be passed explicitly to preparation, validation and
+the read-only preflight. It changes the payment request digest and thus the
+settlement reservation. A higher ceiling cannot be accepted by the default
+validation call.
+
 Before any public live run, the selected payer needs deployed code, a genuine
 matching proof, an authorized policy, a valid unused owner approval and
 sufficient balance. The recipient needs sufficient trustline capacity. The

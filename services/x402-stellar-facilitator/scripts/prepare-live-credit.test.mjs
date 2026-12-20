@@ -8,7 +8,7 @@ import test from "node:test";
 import { Address, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { OfflineStellarExactClient } from "../dist/src/offline-stellar-exact-client.js";
 import { OfflineSettlementJournal } from "../dist/src/offline-settlement-journal.js";
-import { checkLivePaymentOffer, inspectLiveTestnetCreditOrder, order, prepareLiveCreditOrder, prepareLiveCreditProofInput } from "./prepare-testnet-credit.mjs";
+import { checkLivePaymentOffer, inspectLiveTestnetCreditOrder, order, prepareLiveCreditOrder, prepareLiveCreditProofInput, withinCap } from "./prepare-testnet-credit.mjs";
 
 async function unsignedPayload(prepared) {
   const { payer, payTo, amount, asset, network } = prepared.order;
@@ -145,4 +145,22 @@ test("the new Testnet preflight rejects altered proof metadata before any RPC ca
     await assert.rejects(inspectLiveTestnetCreditOrder(runId, payerSalt, { ...pinned, journal_digest_hex: "00".repeat(32) }, sponsor), { code: "ERR_ASSERTION" });
     assert.equal(calls, 0);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test("an explicitly authorized fee cap is bound to the order and is never the default", async () => {
+  const runId = "00000000-0000-4000-8000-000000000006";
+  const salt = "66".repeat(32);
+  const standard = prepareLiveCreditOrder(runId, salt);
+  const approved = prepareLiveCreditOrder(runId, salt, 90000);
+  assert.equal(standard.order.maxTransactionFeeStroops, 75000);
+  assert.equal(approved.order.maxTransactionFeeStroops, 90000);
+  assert.equal(standard.binding.callDigest, approved.binding.callDigest);
+  assert.notEqual(standard.reservation.paymentRequestDigest, approved.reservation.paymentRequestDigest);
+  assert.notEqual(standard.requestDigest, approved.requestDigest);
+  const payment = await unsignedPayload(approved);
+  assert.throws(() => checkLivePaymentOffer(payment, approved));
+  checkLivePaymentOffer(payment, approved, 90000);
+  assert.equal(withinCap("76315", "77315"), false);
+  assert.equal(withinCap("76315", "77315", 90000), true);
+  assert.equal(withinCap("90000", "91000", 90000), false);
 });
