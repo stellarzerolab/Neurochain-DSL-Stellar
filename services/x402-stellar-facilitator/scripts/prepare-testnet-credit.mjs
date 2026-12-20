@@ -343,7 +343,8 @@ async function inspectPreparedTestnetOrder(order, prepared, proof, checkOffer, c
   assert.equal(used(changes[0].after), true);
   const envelope = rpc.assembleTransaction(sponsored, simulation).build();
   assert.equal(envelope.signatures.length, 0);
-  assert.ok(withinCap(simulation.minResourceFee, envelope.fee), "Testnet fee exceeds the cap or envelope underfunded");
+  assert.ok(withinCap(simulation.minResourceFee, envelope.fee),
+    `Testnet fee exceeds the cap or envelope underfunded (resource ${simulation.minResourceFee}, total ${envelope.fee}, cap ${order.maxTransactionFeeStroops})`);
   const deny = async () => { throw Error("Read-only verifier"); };
   const verifier = new ExactStellarScheme([{ address: feeSponsor, signTransaction: deny, signAuthEntry: deny }], {
     rpcConfig: { url: rpcUrl }, inclusionFeeStroops: order.inclusionFeeStroops, maxTransactionFeeStroops: order.maxTransactionFeeStroops,
