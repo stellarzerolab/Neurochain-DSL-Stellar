@@ -231,6 +231,26 @@ Proofs and approvals are prepared per payer before its first use. The
 offline commands above remain available for independent reproduction
 without requiring a network, wallet or Testnet funding.
 
+The operator can replenish the pool automatically with the
+`services/x402-stellar-facilitator/scripts/full-orbit-refill.mjs` worker.
+It checks the public remaining count and prepares another distinct payer
+when the configured reserve is low. It generates and verifies the real
+proof offline before using the existing local Testnet-only owner and
+recipient aliases for the exact approval and funding. The preparation
+budget and transaction outcomes are recorded durably before any submit.
+An interrupted setup reconciles the recorded hash before progressing.
+Only the verified public slot is sent to the server's atomic manifest
+append helper. The local synthetic witness, aliases and credentials
+stay on the operator's machine.
+
+The Full Orbit competition configuration targets 16 unused payer slots
+and replenishes them on a local scheduled worker. It is authorized through
+29 December 2026 at 20:00 UTC, with a preparation fee ceiling of 10,000
+Testnet XLM and a separate 150,000-stroop transfer cap. Provisioning
+throughput depends on the local prover and Testnet availability. Existing
+slots remain usable while the prover runs. The web service never creates
+new owner approvals itself.
+
 The [earlier ZK work](../stellar-real-world-zk/README.md) provided the DSL,
 private policy evaluator, proof verification and a first offline transfer
 test before the submission window. The 14–29 December work added token
