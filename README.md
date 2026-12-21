@@ -16,6 +16,10 @@ This repository contains the Stellar integration layer for NeuroChain DSL.
 
 Full Orbit is a new end-to-end agent payment workflow built during the
 competition on the existing NeuroChain DSL for Stellar foundation.
+Every successful web run settles a new 5 NCPT payment on Testnet and
+returns a Stellar.Expert transaction link and the matching local Bazaar
+credit receipt. The demonstration uses prepared test funds and needs
+no visitor wallet.
 The [official submission window](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail)
 runs from **14 December at 16:00 UTC to 29 December at 20:00 UTC**.
 
@@ -43,15 +47,7 @@ The [dated contribution log](hackathons/stellar-full-orbit/README.md#competition
 identifies the competition work and its evidence. The repository history
 preserves the earlier development and the new Full Orbit integration.
 
-## Start Here — run Full Orbit
-
-**[Run Full Orbit on Stellar Testnet](https://stellarzerolab.com/full-orbit)**
-
-Full Orbit shows how an agent can purchase one service credit using an
-exact, one-time owner approval and a zero-knowledge policy proof. Every
-successful web run settles a new 5 NCPT payment on Testnet and returns a
-Stellar.Expert transaction link and the matching local Bazaar credit receipt.
-The demonstration uses prepared test funds and needs no visitor wallet.
+## Start Here: Offline Product Path
 
 **[Full Orbit · One approval. One payment. One service credit.](hackathons/stellar-full-orbit/README.md)**
 
