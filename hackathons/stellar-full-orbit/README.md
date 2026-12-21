@@ -215,6 +215,22 @@ single-use service authorization with simulated settlement.
 
 ## What changed for Full Orbit
 
+The public [Full Orbit web demo](https://stellarzerolab.com/full-orbit)
+also supports a fixed Testnet purchase. Each successful web run claims its
+own prepared Soroban payer, proof and unused owner approval. The service
+verifies the proof and exact payment with Testnet RPC, signs only the fixed
+five-NCPT transfer as a dedicated Testnet fee sponsor, and checks confirmed
+transaction metadata before delivering a single local Bazaar credit.
+The receipt contains the new transaction hash, ledger, charged fee, order
+ID and credit. It remains inspectable after the run. Pending or uncertain
+settlements are reconciled by hash without submitting another payment.
+
+The web runner uses an operator-provisioned, replenishable pool of these
+single-use Testnet payers. Visitors can run the demo without wallet keys.
+Proofs and approvals are prepared per payer before its first use. The
+offline commands above remain available for independent reproduction
+without requiring a network, wallet or Testnet funding.
+
 The [earlier ZK work](../stellar-real-world-zk/README.md) provided the DSL,
 private policy evaluator, proof verification and a first offline transfer
 test before the submission window. The 14–29 December work added token

@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { isAbsolute } from "node:path";
 import { Address, Asset, Contract, Networks, StrKey, TransactionBuilder, contract, hash, nativeToScVal, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { x402Client } from "@x402/core/client";
 import { ExactStellarScheme } from "@x402/stellar/exact/facilitator";
@@ -71,6 +72,20 @@ function paymentRequestDigest(offer, order) {
   });
 }
 
+function rustRequest(mode, input) {
+  const binary = process.env.NC_FULL_ORBIT_BAZAAR_BIN;
+  assert.ok(binary === undefined || isAbsolute(binary), "expected an absolute prebuilt Bazaar binary path");
+  const executable = binary || "cargo";
+  const args = binary ? [mode] : ["run", "--offline", "--locked", "--quiet", "--example", "full_orbit_bazaar", "--", mode];
+  const result = spawnSync(executable, args, {
+    cwd: fileURLToPath(root), input: JSON.stringify(input) + "\n", encoding: "utf8", windowsHide: true,
+    timeout: 30000, maxBuffer: 128 * 1024,
+  });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+
 function prepareBoundOrder(order, resourceUrl, authorizedMaxFee = 75000) {
   assert.equal(order.network, "stellar:testnet");
   assert.equal(order.amount, "50000000");
@@ -87,12 +102,7 @@ function prepareBoundOrder(order, resourceUrl, authorizedMaxFee = 75000) {
     arguments: { intent_text: `Invoke contract ${order.payer} function purchase_credits args=${JSON.stringify(args)}`, network: order.network } };
   const resource = { url: resourceUrl, description: "One local Full Orbit service credit", mimeType: "application/json" };
   const candidate = { schemaVersion: 1, x402Version: 2, resource, input: { type: "mcp", toolName: order.toolName }, payment };
-  const result = spawnSync("cargo", ["run", "--offline", "--locked", "--quiet", "--example", "full_orbit_bazaar", "--", "bind-order"], {
-    cwd: fileURLToPath(root), input: JSON.stringify({ candidate, call }) + "\n", encoding: "utf8", windowsHide: true,
-  });
-  if (result.error) throw result.error;
-  assert.equal(result.status, 0, result.stderr);
-  const binding = JSON.parse(result.stdout);
+  const binding = rustRequest("bind-order", { candidate, call });
   const offer = { x402Version: 2, resource, accepts: [requirements] };
   const reservation = { reservationId: order.requestId, network: order.network, callDigest: binding.callDigest,
     paymentRequestDigest: paymentRequestDigest(offer, order) };
@@ -127,6 +137,31 @@ export function prepareLiveCreditOrder(runId, payerSalt, authorizedMaxFee = orde
   };
   const prepared = prepareBoundOrder(liveOrder, liveOrder.resourceUrl, authorizedMaxFee);
   return { order: liveOrder, ...prepared };
+}
+
+export function discoverLiveCreditService(prepared) {
+  const o = prepared.order;
+  const terms = {
+    payer: o.payer, asset: o.asset, assetSymbol: "NCPT", amount: o.amount,
+    payTo: o.payTo, network: o.network,
+  };
+  const args = { schemaVersion: 1, query: "credits", type: "mcp", network: o.network, extensions: "bazaar", limit: 10 };
+  const result = rustRequest("search", { terms, arguments: args });
+  assert.equal(result.code, "search_completed");
+  const resources = result.data.resources;
+  const chosen = resources.find(item => item.resource === o.resourceUrl);
+  assert.equal(chosen.accepts.length, 1);
+  const [offer] = chosen.accepts;
+  const [expected] = prepared.offer.accepts;
+  for (const field of ["scheme", "network", "asset", "amount", "payTo"]) {
+    assert.equal(offer[field], expected[field]);
+  }
+  return { code: result.code, resources: resources.map(item => item.resource), selected: chosen.resource };
+}
+
+export function prepareOtherLiveCreditOrder(prepared) {
+  const o = prepared.order;
+  return prepareBoundOrder(o, "https://offline.invalid/other-credits", o.maxTransactionFeeStroops);
 }
 
 // Synthetic testnet witness for the existing RISC Zero host. The owner must
@@ -270,13 +305,20 @@ async function inspectTestnet(prepared) {
   const proof = JSON.parse(readFileSync(proofFile));
   const journal = Buffer.from(proof.journal_hex, "hex");
   assert.equal(hash(journal).toString("hex"), order.proofJournalDigest);
-  return inspectPreparedTestnetOrder(order, prepared, proof, checkPaymentOffer, true, order.owner);
+  return (await inspectPreparedTestnetOrder(order, prepared, proof, checkPaymentOffer, true, order.owner)).inspection;
 }
 
 // Explicit read-only Testnet preflight for an operator-selected new slot.
 // Callers must separately authorize the network access. The existing pinned
 // order's report and its proof remain unchanged.
 export async function inspectLiveTestnetCreditOrder(runId, payerSalt, proof, feeSponsor, authorizedMaxFee = order.maxTransactionFeeStroops) {
+  const { payment, ...result } = await prepareLiveTestnetPayment(runId, payerSalt, proof, feeSponsor, authorizedMaxFee);
+  return result;
+}
+
+// Trusted, unsigned boundary for the public Testnet runner. Browser requests
+// cannot supply any of these parameters.
+export async function prepareLiveTestnetPayment(runId, payerSalt, proof, feeSponsor, authorizedMaxFee = order.maxTransactionFeeStroops) {
   assert.ok(StrKey.isValidEd25519PublicKey(feeSponsor), "expected a public Testnet fee sponsor");
   assert.notEqual(feeSponsor, order.owner, "public demo must not use the owner's key");
   assert.notEqual(feeSponsor, order.payTo, "use a dedicated fee sponsor");
@@ -290,8 +332,8 @@ export async function inspectLiveTestnetCreditOrder(runId, payerSalt, proof, fee
   assert.equal(proof.journal_digest_hex, digest);
   assert.notEqual(digest, order.proofJournalDigest, "historical proof cannot prepare a new payer");
   const checkOffer = (payment, prepared) => checkLivePaymentOffer(payment, prepared, authorizedMaxFee);
-  const inspection = await inspectPreparedTestnetOrder(prepared.order, prepared, proof, checkOffer, false, feeSponsor);
-  return { ...prepared, inspection };
+  const { inspection, payment } = await inspectPreparedTestnetOrder(prepared.order, prepared, proof, checkOffer, false, feeSponsor);
+  return { ...prepared, inspection, payment };
 }
 
 async function inspectPreparedTestnetOrder(order, prepared, proof, checkOffer, checkPrevious, feeSponsor) {
@@ -319,7 +361,9 @@ async function inspectPreparedTestnetOrder(order, prepared, proof, checkOffer, c
       permit.token !== order.asset || permit.recipient !== order.payTo ||
       !Buffer.from(permit.network).equals(hash(Buffer.from(Networks.TESTNET)))) blockers.push("matching_unused_permit_missing");
   if (BigInt(state.receivableMinor) < BigInt(order.amount)) blockers.push("recipient_trustline_capacity");
-  if (blockers.length) return { ...state, blockers, feeStatus: "unmeasured", totalFeeStroops: null };
+  if (blockers.length) {
+    return { inspection: { ...state, blockers, feeStatus: "unmeasured", totalFeeStroops: null } };
+  }
 
   assert.ok(journal.subarray(60, 92).equals(Buffer.from(permit.plan_hash)));
   const req = prepared.offer.accepts[0];
@@ -357,9 +401,19 @@ async function inspectPreparedTestnetOrder(order, prepared, proof, checkOffer, c
   const verifier = new ExactStellarScheme([{ address: feeSponsor, signTransaction: deny, signAuthEntry: deny }], {
     rpcConfig: { url: rpcUrl }, inclusionFeeStroops: order.inclusionFeeStroops, maxTransactionFeeStroops: order.maxTransactionFeeStroops,
   });
-  assert.equal((await verifier.verify(payment, req)).isValid, true, "x402 exact verify rejected the payload");
-  return { ...state, blockers, feeStatus: "verified_unsigned", permitUsedInSimulation: true, ledgerOfSimulation: simulation.latestLedger,
-    resourceFeeStroops: simulation.minResourceFee, totalFeeStroops: envelope.fee };
+  const verifyResult = await verifier.verify(payment, req);
+  assert.equal(verifyResult.isValid, true, "x402 exact verify rejected the payload");
+  assert.equal(verifyResult.payer, order.payer, "x402 payer changed");
+  const footprint = simulation.transactionData.build().resources().footprint();
+  const persistentFootprint = [...new Set([...footprint.readOnly(), ...footprint.readWrite()]
+    .filter(key => key.switch().name === "contractCode" ||
+      (key.switch().name === "contractData" && key.contractData().durability().name === "persistent"))
+    .map(key => key.toXDR("base64")))];
+  return { payment, inspection: {
+    ...state, blockers, feeStatus: "verified_unsigned", permitUsedInSimulation: true,
+    ledgerOfSimulation: simulation.latestLedger, resourceFeeStroops: simulation.minResourceFee,
+    totalFeeStroops: envelope.fee, approvalValidUntil: permit.valid_until, persistentFootprint,
+  } };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
