@@ -6,7 +6,44 @@ The core idea is simple: natural-language intent is never turned directly into a
 
 This repository contains the Stellar integration layer for NeuroChain DSL.
 
-## Start Here
+## Stellar Hacks: Full Orbit — 14–29 December 2026
+
+**Hackathon submission: one approval, one payment, one service credit.**
+
+[Run the live Testnet demo](https://stellarzerolab.com/full-orbit) ·
+[Full Orbit technical evidence and dated contributions](hackathons/stellar-full-orbit/README.md#competition-scope-and-dated-contribution-log) ·
+[How to run offline](hackathons/stellar-full-orbit/README.md#how-to-run)
+
+Full Orbit is a new end-to-end agent payment workflow built during the
+competition on the existing NeuroChain DSL for Stellar foundation.
+The [official submission window](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail)
+runs from **14 December at 16:00 UTC to 29 December at 20:00 UTC**.
+
+### Built during Full Orbit
+
+| Date (2026) | New competition contribution | Verifiable evidence |
+| --- | --- | --- |
+| 14–16 Dec | Extended the earlier transfer test, bound owner approval to the token contract and network, checked SDK recovery, and deployed the exact Soroban transfer pilot. | [c389545](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/c389545) · [22a4b92](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/22a4b92) · [16 Dec Testnet transfer](https://stellar.expert/explorer/testnet/tx/fdb5cafde4515678fb4444cd9026cb6b94b3cc2e3c3422caa0269f97030026f4) |
+| 17–18 Dec | Added the Stellar x402 exact contract-account adapter, improved verifier TTL maintenance, and settled an actual proof-authorized x402 payment. | [4f7790c](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/4f7790c) · [1991c34](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/1991c34) · [18 Dec x402 settlement](https://stellar.expert/explorer/testnet/tx/b73c3f358b3627ad49939e027df0e6226ea548ca3f2b578df0da09aedcdf0f7e) |
+| 18–19 Dec | Connected discovery, ActionPlan, policy, Groth16, x402 and order-bound service delivery. Confirmed one local credit against a real Testnet payment. | [c59e177](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/c59e177) · [247c65d](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/247c65d) · [19 Dec payment and credit receipt](hackathons/stellar-full-orbit/testnet-credit-receipt.json) |
+| 20–21 Dec | Shipped the public browser experience with distinct Testnet payments, prepared payer-specific proofs and approvals, durable settlement records and matching credit receipts. | [9fb2084](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/9fb2084) · [website commit 171b0c5](https://github.com/stellarzerolab/Neurochain-DSL-Website/commit/171b0c5) · [two confirmed browser runs](hackathons/stellar-full-orbit/README.md#live-testnet-demo) |
+| 21 Dec | Automated the replenishment of separately approved Testnet payers, verified new proofs and made the public payment pool refillable without redeploying the website. | [47b555e](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/47b555e) · [live service status](https://stellarzerolab.com/api/full-orbit/live/status) |
+
+### Existing foundation before the submission window
+
+NeuroChain's Rust CLI, REPL and server, local ONNX intent models, typed
+ActionPlan, deterministic guardrails, earlier x402/Bazaar groundwork,
+RISC Zero evaluator and Real-World ZK verifier existed before Full Orbit. The first offline
+one-time transfer test was written on 11 December ([c7a2370](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/c7a2370)).
+It was merged into main on 14 December together with that day's new
+walkthrough. The earlier test remains part of the pre-competition foundation.
+The pre-window main baseline is [b40e1c2](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/b40e1c2).
+
+The [dated contribution log](hackathons/stellar-full-orbit/README.md#competition-scope-and-dated-contribution-log)
+identifies the competition work and its evidence. The repository history
+preserves the earlier development and the new Full Orbit integration.
+
+## Start Here — run Full Orbit
 
 **[Run Full Orbit on Stellar Testnet](https://stellarzerolab.com/full-orbit)**
 

@@ -33,6 +33,52 @@ The [website and runner source](https://github.com/stellarzerolab/Neurochain-DSL
 and the product source are public. The [offline route](#how-to-run) provides
 a reproducible alternative with cached dependencies and bundled proofs.
 
+## Competition scope and dated contribution log
+
+**Stellar Hacks: Full Orbit, 14–29 December 2026.** This submission is
+the new working path from a tightly scoped agent purchase to verified
+private policy, exact Soroban authorization, x402 Testnet payment and
+one matching service credit, built on the existing NeuroChain project.
+The official competition period begins on 14 December at 16:00 UTC and
+ends on 29 December at 20:00 UTC. [Official rules](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/rules).
+
+### Pre-competition foundation
+
+| Component | Evidence before the window |
+| --- | --- |
+| NeuroChain DSL for Stellar | The Rust CLI, REPL, API, local ONNX intent classification, typed ActionPlan and deterministic guardrails were already present. Public main before the submission window: [b40e1c2](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/b40e1c2437ff924d452648b2d95dccc69b4b3977) (10 Dec). |
+| Earlier ZK and transfer groundwork | RISC Zero evaluator and Groth16 Soroban verification from [Real-World ZK](../stellar-real-world-zk/README.md), plus the initial offline one-time transfer test [c7a2370](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/c7a2370a1e9b76c633c42f080c7578b35e8666a0) (11 Dec). The existing x402/Bazaar groundwork and engine are also part of the foundation. |
+| Existing project website | Website main before the submission window: [a9b76f0](https://github.com/stellarzerolab/Neurochain-DSL-Website/commit/a9b76f0c7f5f19da50e6a9269c6c2ec157809f43) (7 Dec). |
+
+The [c03cc27 merge](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/c03cc27d786c63b23c76e7abd9519248a3360834)
+on 14 December contains pre-existing branch work as well as the new
+walkthrough in [43ff802](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/43ff80233fd83b166eaafbdad0e4667166c58025).
+The original 11 December transfer test remains attributed to the
+pre-competition work.
+
+### Competition work and evidence (14–21 December checkpoint)
+
+| Period | What was implemented during Full Orbit | Key commits | Demonstrated result |
+| --- | --- | --- | --- |
+| 14–16 Dec | New walkthrough, exact token and network binding, approval recovery checks, verifier routing, four-contract locked WASM build and gate interface. | [43ff802](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/43ff802), [fd63b25](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/fd63b25), [c389545](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/c389545), [7b97387](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/7b97387), [22a4b92](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/22a4b92), [14ed17a](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/14ed17a) | 16 Dec [Testnet transfer](https://stellar.expert/explorer/testnet/tx/fdb5cafde4515678fb4444cd9026cb6b94b3cc2e3c3422caa0269f97030026f4) moved 5 NCPT and consumed the approval in the same operation. SDK tests covered token, network, rollback and replay. |
+| 17–18 Dec | Recorded-proof verification, custom x402 exact client authorization adapter, TTL-cost management, Protocol 30 SDK compatibility and dependency audit fixes. | [9cac559](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/9cac559), [4f7790c](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/4f7790c), [1991c34](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/1991c34), [ffcd6f8](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/ffcd6f8), [767c224](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/767c224), [e7ac325](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/e7ac325) | 18 Dec [confirmed x402 exact settlement](https://stellar.expert/explorer/testnet/tx/b73c3f358b3627ad49939e027df0e6226ea548ca3f2b578df0da09aedcdf0f7e) using NeuroChain's contract-account proof authorization adapter. |
+| 18 Dec | Bound verified settlement evidence to the exact original service request, connected the Rust access gate with SQLite durability and built the complete offline workflow. | [50ae0b7](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/50ae0b7), [2a32718](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/2a32718), [c59e177](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/c59e177), [cd2f7ad](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/cd2f7ad) | The locked [offline demo](#the-connected-offline-request) verifies the proof, exact scope and a single service access, with concurrent/repeated access blocked. |
+| 19–20 Dec | Delivered one local Bazaar service credit to a pre-bound order after real Testnet settlement. Connected the scripted agent flow and made the Soroban build path explicit. | [247c65d](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/247c65d), [f0f121e](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/f0f121e), [1dec10b](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/1dec10b), [aa52962](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/aa52962) | [19 Dec payment](https://stellar.expert/explorer/testnet/tx/ea89bf7901e456ba77a064e966d8d81369cc15ef7d8fe15e5f4c772f7a219792) and the [matching local credit receipt](testnet-credit-receipt.json). |
+| 20–21 Dec | Published the full browser experience, then connected it to individual real Testnet payments with separate prepared proof and owner approval, durable live receipts and automatic pool replenishment. | [6fe00d2](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/6fe00d2), [9fb2084](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/9fb2084), [47b555e](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/47b555e), [website 85b4c3f](https://github.com/stellarzerolab/Neurochain-DSL-Website/commit/85b4c3f), [website 171b0c5](https://github.com/stellarzerolab/Neurochain-DSL-Website/commit/171b0c5) | [Two distinct verified public browser runs](#live-testnet-demo) created different transaction hashes and different one-credit orders. [Public status](https://stellarzerolab.com/api/full-orbit/live/status) reports the available payer pool. [CI 5/5](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/actions/runs/50756438969). |
+
+The selected commits identify the concrete new contributions. The public
+repositories retain the full [product](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commits/main/)
+and [website](https://github.com/stellarzerolab/Neurochain-DSL-Website/commits/main/)
+history. A time-window log is a useful index for further review:
+
+```sh
+git log --since-as-filter="2026-12-14T16:00:00Z" --until="2026-12-29T20:00:00Z" --format="%h author=%aI committed=%cI %s" main
+```
+
+Individual commit diffs and the dated evidence above identify what was
+new during the submission window, including the distinction between the
+earlier transfer test and its subsequent competition-period extension.
+
 On **16 December 2026**, a Soroban gate transferred **5 NCPT** to Alice
 on Stellar Testnet. Alice's test account submitted the `purchase_credits`
 call. The tokens came from the gate's balance. The gate checked a Groth16 proof of a private policy
@@ -280,29 +326,8 @@ throughput depends on the local prover and Testnet availability. Existing
 slots remain usable while the prover runs. The web service never creates
 new owner approvals itself.
 
-The [earlier ZK work](../stellar-real-world-zk/README.md) provided the DSL,
-private policy evaluator, proof verification and a first offline transfer
-test before the submission window ([11 December transfer test](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/c7a2370)).
-The Full Orbit submission-period work includes:
-
-- The exact token and network binding, SDK recovery tests, verifier routing
-  and compiled WASM transfer path
-  ([c389545](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/c389545),
-  [7b97387](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/7b97387),
-  [22a4b92](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/22a4b92)).
-- The direct Stellar x402 exact contract-account authorization adapter and
-  reduced normal transfer cost through separate TTL maintenance
-  ([4f7790c](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/4f7790c),
-  [1991c34](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/1991c34)).
-- Binding a confirmed payment to one service order and delivering its single
-  credit, including the connected offline workflow
-  ([c59e177](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/c59e177),
-  [247c65d](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/247c65d),
-  [f0f121e](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/f0f121e)).
-- A browser-accessible Testnet payment and credit runner with durable
-  per-run receipts and automatic payer replenishment
-  ([9fb2084](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/9fb2084),
-  [47b555e](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/47b555e)).
+See the [competition scope and dated contribution log](#competition-scope-and-dated-contribution-log)
+for the pre-competition foundation and the new Full Orbit work.
 
 The live demo targets developers building agent payment workflows and
 fixed-price digital services. A buyer can only use an exact owner permit;
