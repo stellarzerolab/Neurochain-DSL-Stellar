@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "settlement": {
+    "status": "observed",
+    "outcome": "succeeded",
+    "transactionHash": "509e3731d134f6750d4e15ae17cacd3a4fb54d1014433a242eaa2aba6f2a8fe3",
+    "ledger": 6362485
+  },
+  "network": "stellar:testnet",
+  "payer": "CDW6Y23HGHDGSTWHOGHW4VGNLEYX5Z52WDWGPEXFYVTS3AOCAD7APPEV",
+  "payerSalt": "58d94e360ffbb17f7f14aedd46891339da1670f6fee6dfca0b01495b3546f594",
+  "feeSponsor": "GBE7VOYO5COMYYAZOWGKXJQXUXCCBMRXTROU5GD3ZAD6TWQ6PYQZVO3I",
+  "asset": "CC2QTZ7YLGANBZ7PTQVCO2LL2MHXNKCKT2DFC6PIB4CIVRUN5UCYLYHT",
+  "payTo": "GCON3IH3UOR5IFRMP7PJTBDMD37YM2HUTV74DJGOPVM7RV5ISGQB5WXE",
+  "amount": "50000000",
+  "feeChargedStroops": "73905",
+  "feeBidStroops": "87423",
+  "approvedFeeCapStroops": 90000,
+  "proofJournalDigest": "ae23f49bcf14156df233ec3017280c79a0689401012636d8a6fcb434fc9cae12",
+  "proofImageId": "1c3b5ba42c66008b54debeab6dd46fd3d84d90f91f0a6ba9a34ea3782847abe1",
+  "paymentRequestDigest": "2974ac6ae1c4df464dbc549ed593af33acc70439e5e132dc525f7e9ed08e87e5",
+  "requestDigest": "c32ab0ef7a7f22c85299bc1a1175bd171637676d97a1705258f7ace4819160b4",
+  "delivery": {
+    "access": {
+      "status": "authorized",
+      "transactionHash": "509e3731d134f6750d4e15ae17cacd3a4fb54d1014433a242eaa2aba6f2a8fe3",
+      "ledger": 6362485
+    },
+    "credit": {
+      "requestId": "full-orbit-run-e22d1ef1-67a6-4302-8443-2ff792767dbd",
+      "resourceKey": "mcp:https://offline.invalid/credits#deliver_credits",
+      "callDigest": "fadfac8a856786fb27c4c46e2b0b5b35854ca86c7387805b2a2e45b92e7b3875",
+      "credits": 1
+    }
+  },
+  "storedCredits": [
+    {
+      "call_digest": "fadfac8a856786fb27c4c46e2b0b5b35854ca86c7387805b2a2e45b92e7b3875",
+      "request_id": "full-orbit-run-e22d1ef1-67a6-4302-8443-2ff792767dbd",
+      "resource_key": "mcp:https://offline.invalid/credits#deliver_credits",
+      "arguments_digest": "7de7f79641ee6508fccfda577a39f66b0d84484ee4f1a296594afea3aa08ab90",
+      "credits": 1
+    }
+  ],
+  "before": {
+    "payer": "50000000",
+    "alice": "150000000",
+    "permitUsed": false
+  },
+  "after": {
+    "payer": "0",
+    "alice": "200000000",
+    "permitUsed": true
+  },
+  "wrongOrder": "payment_required",
+  "replay": "access_replay_blocked",
+  "paymentReplayRejected": true,
+  "submissions": 1
+}

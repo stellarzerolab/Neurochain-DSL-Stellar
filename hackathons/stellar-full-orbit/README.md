@@ -52,6 +52,16 @@ The full offline demo rebuilds the [original order binding](testnet-credit-prefl
 and checks it against the [captured settlement and local delivery row](testnet-credit-receipt.json).
 The explorer shows the token transfer. The service journal records the credit.
 
+On 21 December, a new prospective payer and a newly generated Groth16 proof
+completed another 5 NCPT x402 payment using a separate Testnet fee sponsor.
+The unique order received one local credit in ledger **6,362,485**, with
+**73,905 stroops** charged against the separately approved 90,000-stroop
+ceiling. The network operation consumed the owner approval, and replay and
+the other order were rejected. See the [new Testnet transaction](https://stellar.expert/explorer/testnet/tx/509e3731d134f6750d4e15ae17cacd3a4fb54d1014433a242eaa2aba6f2a8fe3)
+and [its distinct Bazaar credit receipt](testnet-live-run-pilot-receipt.json).
+This was a bounded operator-run pilot; the public browser demo uses the
+existing offline runner.
+
 ## How to run
 
 From the repository root, use Rust with Cargo, Node.js (tested with

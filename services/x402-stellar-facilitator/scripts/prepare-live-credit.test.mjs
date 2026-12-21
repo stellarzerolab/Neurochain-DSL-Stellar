@@ -164,3 +164,41 @@ test("an explicitly authorized fee cap is bound to the order and is never the de
   assert.equal(withinCap("76315", "77315", 90000), true);
   assert.equal(withinCap("90000", "91000", 90000), false);
 });
+
+test("the new Testnet pilot receipt binds one confirmed transfer to its distinct order", () => {
+  const receipt = JSON.parse(readFileSync(new URL("../../../hackathons/stellar-full-orbit/testnet-live-run-pilot-receipt.json", import.meta.url)));
+  const runId = receipt.delivery.credit.requestId.replace(/^full-orbit-run-/, "");
+  const prepared = prepareLiveCreditOrder(runId, receipt.payerSalt, receipt.approvedFeeCapStroops);
+  assert.equal(receipt.network, "stellar:testnet");
+  assert.equal(receipt.payer, prepared.order.payer);
+  assert.equal(receipt.asset, prepared.order.asset);
+  assert.equal(receipt.payTo, prepared.order.payTo);
+  assert.equal(receipt.amount, prepared.order.amount);
+  assert.equal(receipt.requestDigest, prepared.requestDigest);
+  assert.equal(receipt.paymentRequestDigest, prepared.reservation.paymentRequestDigest);
+  assert.equal(receipt.approvedFeeCapStroops, 90000);
+  assert.ok(BigInt(receipt.feeChargedStroops) <= BigInt(receipt.feeBidStroops));
+  assert.ok(BigInt(receipt.feeBidStroops) <= BigInt(receipt.approvedFeeCapStroops));
+  assert.equal(receipt.settlement.outcome, "succeeded");
+  assert.equal(receipt.delivery.access.status, "authorized");
+  assert.equal(receipt.settlement.transactionHash, receipt.delivery.access.transactionHash);
+  assert.equal(receipt.settlement.ledger, receipt.delivery.access.ledger);
+  assert.match(receipt.settlement.transactionHash, /^[0-9a-f]{64}$/);
+  assert.equal(receipt.delivery.credit.callDigest, prepared.binding.callDigest);
+  assert.equal(receipt.delivery.credit.credits, 1);
+  assert.deepEqual(receipt.storedCredits, [{
+    call_digest: prepared.binding.callDigest,
+    request_id: prepared.order.requestId,
+    resource_key: prepared.binding.resourceKey,
+    arguments_digest: prepared.binding.argumentsDigest,
+    credits: 1,
+  }]);
+  assert.equal(receipt.before.permitUsed, false);
+  assert.equal(receipt.after.permitUsed, true);
+  assert.equal(BigInt(receipt.before.payer) - BigInt(receipt.after.payer), BigInt(receipt.amount));
+  assert.equal(BigInt(receipt.after.alice) - BigInt(receipt.before.alice), BigInt(receipt.amount));
+  assert.equal(receipt.submissions, 1);
+  assert.equal(receipt.wrongOrder, "payment_required");
+  assert.equal(receipt.replay, "access_replay_blocked");
+  assert.equal(receipt.paymentReplayRejected, true);
+});
