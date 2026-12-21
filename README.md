@@ -6,15 +6,31 @@ The core idea is simple: natural-language intent is never turned directly into a
 
 This repository contains the Stellar integration layer for NeuroChain DSL.
 
-## Start Here: Offline Product Path
+## Start Here
 
-**[Full Orbit · One approval, one transfer](hackathons/stellar-full-orbit/README.md)**
+**[Run Full Orbit on Stellar Testnet](https://stellarzerolab.com/full-orbit)**
 
-Check the Groth16 proof from a recorded Stellar Testnet transfer of 5 NCPT
-to Alice. Run the connected Bazaar, ActionPlan, deterministic policy,
-Groth16 and x402 exact demo offline. Inspect the [19 December payment and the paid Bazaar order’s one local credit](hackathons/stellar-full-orbit/README.md#one-testnet-payment-delivered-one-bazaar-credit). Explore
-changed amounts, recipients, resources and replay. The demo needs no wallet
-or server.
+Full Orbit shows how an agent can purchase one service credit using an
+exact, one-time owner approval and a zero-knowledge policy proof. Every
+successful web run settles a new 5 NCPT payment on Testnet and returns a
+Stellar.Expert transaction link and the matching local Bazaar credit receipt.
+The demonstration uses prepared test funds and needs no visitor wallet.
+
+**[Full Orbit · One approval. One payment. One service credit.](hackathons/stellar-full-orbit/README.md)**
+
+The [Full Orbit run instructions](hackathons/stellar-full-orbit/README.md#how-to-run)
+also support a reproducible offline run from the source repository.
+After installing the locked dependencies, run:
+
+```sh
+node hackathons/stellar-full-orbit/demo.mjs
+```
+
+The offline report checks the Groth16 proof from a recorded Stellar Testnet
+transfer of 5 NCPT to Alice. It connects Bazaar, ActionPlan, deterministic
+policy, Groth16 and x402 exact. Inspect the [19 December payment and its local credit](hackathons/stellar-full-orbit/README.md#one-testnet-payment-delivered-one-bazaar-credit).
+Explore changed amounts, recipients, resources and replay. The offline demo
+needs no wallet or server.
 
 [Try the offline Soroban transfer test](hackathons/stellar-real-world-zk/soroban/README.md#offline-one-time-transfer-test).
 

@@ -1,8 +1,37 @@
-# Full Orbit · One approval, one transfer
+# Full Orbit · One approval. One payment. One service credit.
 
 An agent proposes buying credits from Alice for five tokens. How can its
 owner limit the agent to that exact payment, even if the agent changes the
 recipient or sends the request twice?
+
+## Live Testnet demo
+
+[Run Full Orbit](https://stellarzerolab.com/full-orbit) in your browser.
+The fixed, scripted purchase uses the real Stellar ONNX model, the local
+Bazaar-style service catalog, a typed ActionPlan, Groth16 proof of a
+synthetic private policy and a separate one-time owner approval. The x402
+exact facilitator settles the five-NCPT transfer on Stellar Testnet using
+NeuroChain's contract-account authorization adapter. The
+local service delivers one order-bound credit after the confirmed payment.
+
+Every successful run has its own prepared contract payer, proof, approval,
+transaction hash and service order. Select **Verify it yourself** to inspect
+the current evidence, explorer transaction and matching credit receipt.
+The test-token payment is sponsored by the demo.
+
+Two public browser runs were confirmed on 21 December 2026:
+
+| Testnet ledger | Charged fee (stroops) | Payment | Local credit evidence |
+| ---: | ---: | --- | --- |
+| 6362931 | 23,868 | [Transaction aa8cba3e…](https://stellar.expert/explorer/testnet/tx/aa8cba3e206b52614091897f9c24bfbed41b27c7b738de98e0d6dcd4d3a18cca) | [Run receipt](https://stellarzerolab.com/api/full-orbit/live/receipt/b9d0e16a-e49b-4af0-9d1f-27a30fba964b) |
+| 6362935 | 23,869 | [Transaction d061a119…](https://stellar.expert/explorer/testnet/tx/d061a119c2aff64d7949b99b0df943149e2a4ea014bc1cc5e9e3324c66947447) | [Run receipt](https://stellarzerolab.com/api/full-orbit/live/receipt/9cfec200-b376-4f02-98c5-e233de406797) |
+
+Both received one credit for their own order, and both demonstrated
+replay rejection. The on-chain record shows the payment and approval
+consumption. The separate JSON record shows the service credit.
+The [website and runner source](https://github.com/stellarzerolab/Neurochain-DSL-Website/tree/171b0c53ffd61c1c4518461712e17654ff76b8f2/full-orbit-server)
+and the product source are public. The [offline route](#how-to-run) provides
+a reproducible alternative with cached dependencies and bundled proofs.
 
 On **16 December 2026**, a Soroban gate transferred **5 NCPT** to Alice
 on Stellar Testnet. Alice's test account submitted the `purchase_credits`
@@ -59,8 +88,8 @@ The unique order received one local credit in ledger **6,362,485**, with
 ceiling. The network operation consumed the owner approval, and replay and
 the other order were rejected. See the [new Testnet transaction](https://stellar.expert/explorer/testnet/tx/509e3731d134f6750d4e15ae17cacd3a4fb54d1014433a242eaa2aba6f2a8fe3)
 and [its distinct Bazaar credit receipt](testnet-live-run-pilot-receipt.json).
-This was a bounded operator-run pilot; the public browser demo uses the
-existing offline runner.
+This was a bounded operator-run pilot. The separately verified public
+browser runs above use the live Testnet runner.
 
 ## How to run
 
@@ -253,11 +282,34 @@ new owner approvals itself.
 
 The [earlier ZK work](../stellar-real-world-zk/README.md) provided the DSL,
 private policy evaluator, proof verification and a first offline transfer
-test before the submission window. The 14–29 December work added token
-contract and network checks, SDK recovery tests, verifier routing, a compiled
-WASM chain and the deployed pilot gate interface. The December transfer,
-its offline proof and ledger checks, and this report are the Full Orbit
-demonstration. The earlier July deployment records describe a separate run.
+test before the submission window ([11 December transfer test](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/c7a2370)).
+The Full Orbit submission-period work includes:
+
+- The exact token and network binding, SDK recovery tests, verifier routing
+  and compiled WASM transfer path
+  ([c389545](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/c389545),
+  [7b97387](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/7b97387),
+  [22a4b92](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/22a4b92)).
+- The direct Stellar x402 exact contract-account authorization adapter and
+  reduced normal transfer cost through separate TTL maintenance
+  ([4f7790c](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/4f7790c),
+  [1991c34](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/1991c34)).
+- Binding a confirmed payment to one service order and delivering its single
+  credit, including the connected offline workflow
+  ([c59e177](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/c59e177),
+  [247c65d](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/247c65d),
+  [f0f121e](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/f0f121e)).
+- A browser-accessible Testnet payment and credit runner with durable
+  per-run receipts and automatic payer replenishment
+  ([9fb2084](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/9fb2084),
+  [47b555e](https://github.com/stellarzerolab/Neurochain-DSL-Stellar/commit/47b555e)).
+
+The live demo targets developers building agent payment workflows and
+fixed-price digital services. A buyer can only use an exact owner permit;
+the service checks that the confirmed payment belongs to the correct
+order. The service catalog and credits are demonstration services. A
+production service integration, independent user validation, and network
+archival/restoration validation remain future work.
 
 For a regression check of the report, including missing and duplicate
 evidence, run `node --test hackathons/stellar-full-orbit/demo.test.mjs`.
