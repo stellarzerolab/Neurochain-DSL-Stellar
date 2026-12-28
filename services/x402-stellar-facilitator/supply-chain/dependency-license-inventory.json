@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "source": "pnpm licenses list --json",
   "packageManager": "pnpm@11.19.0",
-  "lockfileSha256": "84da0a1b2fdda66fa8835ce17b070ce6cb1fbf3f1b52f99456d09b148291adad",
+  "lockfileSha256": "37dfb6f4d15abaa8a6fcebde09b16b9e58d505b1056f8ff59d828c6f6a65f202",
   "policy": {
     "prohibitedLicenseFamilies": [
       "AGPL",
@@ -24,11 +24,11 @@
       "typescript": "5.9.3"
     }
   },
-  "packageCount": 49,
+  "packageCount": 48,
   "licenseCounts": {
     "Apache-2.0": 5,
     "BSD-3-Clause": 2,
-    "MIT": 42
+    "MIT": 41
   },
   "packages": [
     {
@@ -96,7 +96,7 @@
     },
     {
       "name": "axios",
-      "version": "1.20.0",
+      "version": "1.22.0",
       "license": "MIT",
       "scope": "runtime",
       "direct": false
@@ -328,13 +328,6 @@
     {
       "name": "ms",
       "version": "2.1.3",
-      "license": "MIT",
-      "scope": "runtime",
-      "direct": false
-    },
-    {
-      "name": "proxy-from-env",
-      "version": "2.1.0",
       "license": "MIT",
       "scope": "runtime",
       "direct": false

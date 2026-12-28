@@ -44,12 +44,14 @@ verification or settlement semantics.
   material;
 - a GitHub CI gate with exact Node/pnpm versions, frozen lockfile installation,
   dependency scripts disabled, supply-chain validation, strict typecheck,
-  build, and Node built-in tests;
+  build, Node built-in tests, and an advisory check of the npm lockfile;
 - Node built-in tests only;
 - Protocol 30 ledger header decoding with the pinned Stellar SDK 16.4.1.
   The x402 packages use version 2.29.0 and the lock resolves Zod 4.6.7,
-  follow-redirects 1.16.3 and smol-toml 1.9.1. The dependency audit on
-  2026-12-18 reported zero advisories for the complete 49-package lock.
+  follow-redirects 1.16.3 and smol-toml 1.9.1. A scoped pnpm override
+  pins the Stellar SDK's Axios dependency to 1.22.0 for
+  [GHSA-6746-99mh-37fc](https://github.com/advisories/GHSA-6746-99mh-37fc)
+  and [GHSA-26pv-57r2-4g6r](https://github.com/advisories/GHSA-26pv-57r2-4g6r).
   A separately approved read-only Testnet contract-account experiment on
   ledger 6316486 returned `isValid: true` from the exact facilitator with
   a 75,000-stroop test ceiling. Its simulated fee including the base fee
