@@ -76,6 +76,21 @@ fn register_guardrail_contract(
 #[test]
 #[ignore = "requires a newly generated local Full Orbit proof"]
 fn generated_live_credit_proof_matches_the_prospective_payer() {
+    let pinned: Groth16Fixture =
+        serde_json::from_str(include_str!("../../fixtures/groth16_approved.json"))
+            .expect("pinned evaluator");
+    verify_generated_credit_proof(&pinned.image_id_hex);
+}
+
+#[test]
+#[ignore = "requires a locally generated proof from the candidate evaluator"]
+fn generated_candidate_credit_proof_matches_the_candidate_evaluator() {
+    let candidate = std::env::var("NC_FULL_ORBIT_CANDIDATE_IMAGE_ID")
+        .expect("guest image ID from the candidate build");
+    verify_generated_credit_proof(&candidate);
+}
+
+fn verify_generated_credit_proof(expected_image_id: &str) {
     use neurochain_zk_guardrail_contract::{TypedActionPlan, TypedArg, TypedValue};
 
     let path = std::env::var("NC_FULL_ORBIT_PROOF_PATH").expect("local public proof path");
@@ -85,10 +100,7 @@ fn generated_live_credit_proof_matches_the_prospective_payer() {
         serde_json::from_slice(&std::fs::read(path).expect("read local proof"))
             .expect("decode local proof");
     assert_eq!(fixture.schema_version, 1);
-    let pinned: Groth16Fixture =
-        serde_json::from_str(include_str!("../../fixtures/groth16_approved.json"))
-            .expect("pinned evaluator");
-    assert_eq!(fixture.image_id_hex, pinned.image_id_hex);
+    assert_eq!(fixture.image_id_hex, expected_image_id);
     let raw_seal = decode_hex(&fixture.seal_hex);
     assert_eq!(&raw_seal[..4], &CURRENT_SELECTOR);
     let raw_journal = decode_hex(&fixture.journal_hex);

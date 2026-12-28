@@ -7,6 +7,9 @@ publish = false
 
 [workspace]
 
+[patch.crates-io]
+ark-relations = { path = "../../vendor/ark-relations-0.5.1" }
+
 [dependencies]
 neurochain-zk-guardrail-contract = { path = "../../../shared" }
 neurochain-zk-guardrail-guest-adapter = { path = "../../../guest" }

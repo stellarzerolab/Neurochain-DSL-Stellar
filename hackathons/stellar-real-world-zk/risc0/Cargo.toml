@@ -1,6 +1,11 @@
 [workspace]
 resolver = "2"
 members = ["host", "methods", "types"]
+exclude = ["vendor/ark-relations-0.5.1", "vendor/rzup-0.5.2"]
+
+[patch.crates-io]
+ark-relations = { path = "vendor/ark-relations-0.5.1" }
+rzup = { path = "vendor/rzup-0.5.2" }
 
 # Guest builds and proving are prohibitively slow without optimization.
 [profile.dev]
