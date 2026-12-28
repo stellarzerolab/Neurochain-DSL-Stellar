@@ -320,7 +320,7 @@ stay on the operator's machine.
 
 The Full Orbit competition configuration targets 16 unused payer slots
 and replenishes them on a local scheduled worker. It is authorized through
-29 December 2026 at 20:00 UTC, with a preparation fee ceiling of 10,000
+the end of 15 January 2027, Finland time (15 January at 22:00 UTC), with a preparation fee ceiling of 10,000
 Testnet XLM and a separate 150,000-stroop transfer cap. Provisioning
 throughput depends on the local prover and Testnet availability. Existing
 slots remain usable while the prover runs. The web service never creates
