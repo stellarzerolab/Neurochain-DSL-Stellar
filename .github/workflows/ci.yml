@@ -35,6 +35,8 @@ jobs:
         run: pnpm test
       - name: Default-off testnet plan
         run: pnpm run testnet:plan
+      - name: Audit locked npm dependencies
+        run: pnpm audit --audit-level low
 
   fmt_clippy:
     name: Format + Clippy
@@ -74,8 +76,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install cargo-audit
-        run: cargo install cargo-audit
-      - name: Run audit
+        run: cargo install cargo-audit --version 0.22.0 --locked
+      - name: Audit all tracked Cargo lockfiles
+        shell: bash
         run: |
-          # The remaining transitive warning is documented in docs/security.md.
-          cargo audit --deny warnings --ignore RUSTSEC-2024-0436
+          db="$RUNNER_TEMP/rustsec-advisory-db"
+          git clone --quiet --depth 1 https://github.com/RustSec/advisory-db.git "$db"
+          git -C "$db" rev-parse HEAD
+          git ls-files -z -- Cargo.lock ':(glob)**/Cargo.lock' > "$RUNNER_TEMP/cargo-lockfiles"
+          test -s "$RUNNER_TEMP/cargo-lockfiles"
+          failed=0
+          while IFS= read -r -d '' lockfile; do
+            printf 'Auditing %s\n' "$lockfile"
+            args=(--no-fetch --db "$db" --file "$lockfile")
+            if [[ "$lockfile" == Cargo.lock ]]; then
+              # Keep the existing root-only warning policy documented in docs/security.md.
+              args+=(--deny warnings --ignore RUSTSEC-2024-0436)
+            fi
+            cargo audit "${args[@]}" || failed=1
+          done < "$RUNNER_TEMP/cargo-lockfiles"
+          exit "$failed"

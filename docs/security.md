@@ -217,39 +217,17 @@ Missing or malformed responses yield `access_gate_unavailable`. The
 cross-language conformance test uses a temporary SQLite journal and synthetic
 settlement evidence, with the subprocess bridge confined to the test.
 
-```yaml
-name: Security & Quality
+The [Security & Quality workflow](../.github/workflows/ci.yml) checks
+every tracked Cargo.lock against the same freshly fetched RustSec revision.
+It reports every lockfile before failing the job when any audit fails.
+The root lockfile also denies warnings with the documented paste exception.
+Nested lockfiles report warnings and fail on vulnerability advisories
+without inheriting the root exception.
 
-on: [push, pull_request]
-
-jobs:
-  lint-fmt:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: rustup component add clippy rustfmt
-      - name: Format
-        run: cargo fmt --check
-      - name: Clippy
-        run: cargo clippy -- -D warnings
-
-  tests:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: cargo test
-
-  audit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install cargo-audit
-        run: cargo install cargo-audit
-      - name: Run Audit
-        run: |
-          # The remaining transitive warning is documented in docs/security.md.
-          cargo audit --deny warnings --ignore RUSTSEC-2024-0436
-```
+The x402 job verifies the locked dependency and license inventory and runs
+`pnpm audit --audit-level low` from the facilitator directory. The inventory
+confirms the resolved versions and licenses. The registry audit checks those
+versions for known advisories.
 
 ## 4. Supply Chain Hardening (Later)
 - `cargo deny`: license policy, banned crates, duplicate-version checks. Recommendation: enable a baseline config (`licenses` + `bans` + `sources` + `duplicates`) for critical parts.
@@ -267,7 +245,7 @@ jobs:
 rustup component add clippy rustfmt
 cargo install cargo-audit
 
-# Same set as CI runs:
+# Root Rust checks:
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-targets --all-features
