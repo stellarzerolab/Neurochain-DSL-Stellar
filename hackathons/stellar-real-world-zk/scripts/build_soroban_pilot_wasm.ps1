@@ -39,6 +39,8 @@ $sharedPath = (Resolve-Path -LiteralPath (Join-Path $sorobanRoot '../shared')).P
 $verifierPath = (Resolve-Path -LiteralPath (Join-Path $sorobanRoot 'vendor/stellar-risc0-verifier/contracts/groth16-verifier')).Path.Replace('\', '/')
 $manifest = $manifest.Replace('"../shared"', '"' + $sharedPath + '"')
 $manifest = $manifest.Replace('"vendor/stellar-risc0-verifier/contracts/groth16-verifier"', '"' + $verifierPath + '"')
+$compatPath = (Join-Path $sorobanRoot 'vendor/stellar-crypto-compat').Replace('\', '/')
+$manifest = $manifest.Replace('"vendor/stellar-crypto-compat/', '"' + $compatPath + '/')
 $verifier = [regex]::Match($manifest, '(?m)^groth16-verifier = [^\r\n]+')
 $router = [regex]::Match($manifest, '(?m)^risc0-router = [^\r\n]+')
 if (!$verifier.Success -or !$router.Success) {
