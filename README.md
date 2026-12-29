@@ -6,7 +6,7 @@ The core idea is simple: natural-language intent is never turned directly into a
 
 This repository contains the Stellar integration layer for NeuroChain DSL.
 
-## Stellar Hacks: Full Orbit — 14–29 December 2026
+## Stellar Hacks: Full Orbit — 14 December 2026 – 1 January 2027
 
 **Hackathon submission: one approval, one payment, one service credit.**
 
@@ -21,7 +21,7 @@ returns a Stellar.Expert transaction link and the matching local Bazaar
 credit receipt. The demonstration uses prepared test funds and needs
 no visitor wallet.
 The [official submission window](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail)
-runs from **14 December at 16:00 UTC to 29 December at 20:00 UTC**.
+runs from **14 December 2026 at 16:00 UTC to 1 January 2027 at 17:00 UTC**.
 
 ### Built during Full Orbit
 

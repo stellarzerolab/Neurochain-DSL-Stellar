@@ -35,12 +35,12 @@ a reproducible alternative with cached dependencies and bundled proofs.
 
 ## Competition scope and dated contribution log
 
-**Stellar Hacks: Full Orbit, 14–29 December 2026.** This submission is
+**Stellar Hacks: Full Orbit, 14 December 2026 – 1 January 2027.** This submission is
 the new working path from a tightly scoped agent purchase to verified
 private policy, exact Soroban authorization, x402 Testnet payment and
 one matching service credit, built on the existing NeuroChain project.
-The official competition period begins on 14 December at 16:00 UTC and
-ends on 29 December at 20:00 UTC. [Official rules](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/rules).
+The official competition period begins on 14 December 2026 at 16:00 UTC and
+ends on 1 January 2027 at 17:00 UTC. [Official rules](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/rules).
 
 ### Pre-competition foundation
 
@@ -72,7 +72,7 @@ and [website](https://github.com/stellarzerolab/Neurochain-DSL-Website/commits/m
 history. A time-window log is a useful index for further review:
 
 ```sh
-git log --since-as-filter="2026-12-14T16:00:00Z" --until="2026-12-29T20:00:00Z" --format="%h author=%aI committed=%cI %s" main
+git log --since-as-filter="2026-12-14T16:00:00Z" --until="2027-01-01T17:00:00Z" --format="%h author=%aI committed=%cI %s" main
 ```
 
 Individual commit diffs and the dated evidence above identify what was
